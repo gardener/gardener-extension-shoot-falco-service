@@ -2065,8 +2065,8 @@ var _ = Describe("BuildFalcoValues", func() {
 		})
 
 		It("container plugin init_config has hooks [create start] and label_max_len for Falco >= 0.41.2", func(ctx SpecContext) {
-			reconcileCtx := baseReconcileCtx(shootExtension)
-			values, err := configBuilder.BuildFalcoValues(ctx, logger, reconcileCtx)
+			shootReconcileCtx.FalcoServiceConfig = shootExtension
+			values, err := configBuilder.BuildFalcoValues(ctx, logger, shootReconcileCtx)
 			Expect(err).NotTo(HaveOccurred())
 
 			falcoMap := values["falco"].(map[string]any)
