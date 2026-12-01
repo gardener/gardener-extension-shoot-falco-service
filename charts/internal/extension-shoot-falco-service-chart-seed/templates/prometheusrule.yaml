@@ -1,0 +1,49 @@
+{{- if .Values.falcosidekick.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  labels:
+    prometheus: shoot
+    component: falco
+  name: shoot-falco
+  namespace: {{ .Release.Namespace }}
+spec:
+  groups:
+  - name: falcosidekick.rules
+    rules:
+    - alert: FalcosidekickOutputErrors
+      # Fire when a destination has recorded delivery errors (status "error" or
+      # "connectionrefused") in the last 15m and has NOT recorded a successful
+      # delivery ("ok") in that same window. Falco events can be bursty and
+      # sparse, so a short rate() window would drain to zero between bursts even
+      # while the output is still down. The 15m lookback keeps the alert active
+      # across sparse bursts; it clears either when a success is observed
+      # (`unless`) or when 15m pass with no new error (the window empties).
+      # `unless` (rather than `and ... == 0`) is required so that an output that
+      # has ONLY ever errored, and thus has no "ok" series at all, still alerts.
+      expr: |
+        sum by (destination) (
+          increase(falcosecurity_falcosidekick_outputs_total{status=~"error|connectionrefused"}[15m])
+        ) > 0
+        unless
+        sum by (destination) (
+          increase(falcosecurity_falcosidekick_outputs_total{status="ok"}[15m])
+        ) > 0
+      for: 2m
+      labels:
+        severity: warning
+        type: shoot
+        visibility: owner
+        service: falco
+      annotations:
+        summary: Falcosidekick is failing to deliver Falco events to an output
+        description: >-
+          Falcosidekick is failing to push Falco events to output
+          "{{"{{"}} $labels.destination {{"}}"}}": delivery errors occurred in
+          the last 15 minutes with no successful delivery to that output.
+          Security events may be lost. Check the falcosidekick pod logs in the
+          shoot's kube-system namespace.
+          Note: the OTLP output does not expose delivery-error metrics, so OTLP
+          failures are not captured by this alert and must be checked via the
+          falcosidekick pod logs.
+{{- end }}

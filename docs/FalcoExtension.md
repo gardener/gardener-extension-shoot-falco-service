@@ -344,7 +344,27 @@ filter by cluster.
 
 #### Alerting
 
-Research is ongoing.
+Falcosidekick exposes Prometheus metrics (including per-output delivery counters)
+on its `/metrics` endpoint, which is scraped by the shoot's Prometheus instance in
+the seed. When Falcosidekick is enabled, the extension deploys a `PrometheusRule`
+(`shoot-falco`) with the alert `FalcosidekickOutputErrors`. The alert fires when a
+configured output has recorded delivery errors
+(`falcosecurity_falcosidekick_outputs_total{status=~"error|connectionrefused"}`) in
+the last 15 minutes and has NOT recorded a successful delivery to that output in the
+same window, indicating that security events may be lost. The 15-minute lookback is
+used because Falco events can be bursty and sparse — a short window would drain to
+zero between bursts even while the output is still down. The alert clears once a
+successful delivery to that output is observed, or once 15 minutes pass with no new
+error. It is labelled `severity: warning` / `visibility: owner` and carries the
+affected output in its description.
+
+Note: the OTLP output (used when the logging destination targets an OpenTelemetry
+Collector) does not expose delivery-error metrics in Falcosidekick, so OTLP delivery
+failures are not captured by this alert. The Loki/Vali, OpenSearch, Splunk, custom
+webhook and central outputs are covered. OTLP failures surface only in the
+Falcosidekick pod logs.
+
+Further alerting research is ongoing.
 
 ## Alternatives
 
