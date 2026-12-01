@@ -1775,6 +1775,9 @@ gardenerExtensionShootFalcoService:
     # -- Configure the destination of Falco events (e.g. central, cluster, custom, none)
     valiEnabled: false
     otlpEnabled: false
+    # -- Whether to create the gardener-falcosidekick ServiceAccount and sa-token volume.
+    # True only when vali or OTLP output is enabled (token-requestor pattern for vali/OTLP access).
+    createFalcosidekickServiceAccount: true
 
 # name of configmaps in shoot cluster with Falco custom rules
 shoot_custom_rules: []

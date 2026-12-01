@@ -6,6 +6,17 @@
 serviceName: shoot-falco-service
 replicaCount: 2
 
+gardener:
+  runtimeCluster:
+    # Set by the gardener-operator for runtime-cluster deployments (deprecated upstream in favor
+    # of gardener.clusterTypes."garden-runtime-cluster"). Used by the deployment template to pick
+    # --extension-classes=garden when extensionClasses is not set explicitly.
+    enabled: false
+  # NOTE: a self-hosted-shoot ("soil") seed would map to --extension-classes=seed. The operator
+  # signals this via gardener.clusterTypes."self-hosted-shoot-cluster", which is newer than the
+  # Gardener version this chart depends on and is not used in our infrastructure yet, so there is
+  # no value for it here. See templates/deployment.yaml.
+
 ignoreResources: false
 
 # PriorityClass to use for Falco extension deployment

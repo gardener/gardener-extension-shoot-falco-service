@@ -1,4 +1,4 @@
-{{- if eq .Values.controller.kind "daemonset" }}
+{{- if and (eq .Values.controller.kind "daemonset") (not .Values.sharedResourcesOnly) }}
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:

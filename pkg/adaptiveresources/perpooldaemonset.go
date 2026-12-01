@@ -34,8 +34,8 @@ type PoolManifest struct {
 // RenderPerPoolDaemonSets renders the Falco resources for a shoot with per-pool DaemonSets.
 //
 // It returns:
-//   - sharedManifest: the falco-default DaemonSet, its ConfigMap, and all shared resources
-//     (falcosidekick, RBAC, certs, rules). Intended for the main ManagedResource.
+//   - sharedManifest: all shared resources (falcosidekick, RBAC, certs, rules, services) and
+//     no DaemonSet. Intended for the main ManagedResource.
 //   - poolManifests: one entry per worker pool, each containing only the pool-specific
 //     DaemonSet and its falco.yaml ConfigMap. Intended for per-pool ManagedResources.
 func RenderPerPoolDaemonSets(
@@ -89,18 +89,13 @@ func RenderPerPoolDaemonSets(
 		//   - per-pool render (daemonSetOnly=true): DaemonSet + falco.yaml ConfigMap only.
 		//     Shared resources (falcosidekick, RBAC, certs, rules) are suppressed by
 		//     "{{- if not .Values.daemonSetOnly }}" guards on every other template.
-		//   - shared render (daemonSetOnly absent): everything renders, including falco-default.
+		//   - shared render (sharedResourcesOnly=true): shared resources only, no DaemonSet.
 		// Splitting into one ManagedResource per pool keeps each secret well under the 3 MiB limit
 		// even for shoots with 100+ worker pools.
 		poolValues["daemonSetOnly"] = true
 
-		// baseValues is built upstream and may contain an affinity key — specifically the
-		// buildDoesNotExistAffinity() value that makes falco-default avoid worker
-		// pool nodes.
-		// For per-pool DaemonSets that's the wrong affinity — each pool DaemonSet should land
-		// on its pool's nodes via nodeSelector, not be repelled by the DoesNotExist affinity.
-		// So delete(poolValues, "affinity") clears any inherited affinity from baseValues before
-		// the per-pool render, letting the nodeSelector do its job cleanly.
+		// Each per-pool DaemonSet must land on its pool's nodes via nodeSelector, so clear any
+		// affinity that may have been inherited from baseValues before the per-pool render.
 		delete(poolValues, "affinity")
 
 		if poolResources != nil {
@@ -134,27 +129,21 @@ func RenderPerPoolDaemonSets(
 		})
 	}
 
-	// Shared render: falco-default DaemonSet + ConfigMap + all shared resources.
-	// daemonSetOnly is absent so every template renders.
-	defaultValues := maps.Clone(baseValues)
-	defaultValues["fullnameOverride"] = "falco-default"
-	delete(defaultValues, "nodeSelector")
-	// Remove any resource values from baseValues — falco-default has no machine type
-	// to evaluate against, so it uses chart defaults.
-	delete(defaultValues, "resources")
-	defaultValues["affinity"] = buildDoesNotExistAffinity()
+	// Shared render: all shared resources (falcosidekick, RBAC, certs, rules, services),
+	// but NO DaemonSet. On Gardener-managed shoots every node belongs to a worker pool and
+	// is covered by its per-pool falco-wp-<pool> DaemonSet, so a catch-all DaemonSet would
+	// only ever match nodes without a pool label — of which there are none. sharedResourcesOnly
+	// suppresses the DaemonSet while still emitting everything the pool DaemonSets depend on.
+	sharedValues := maps.Clone(baseValues)
+	sharedValues["sharedResourcesOnly"] = true
+	delete(sharedValues, "nodeSelector")
+	delete(sharedValues, "resources")
 
-	// Apply global engine config to falco-default. The per-pool loop above only
-	// writes into per-pool poolValues copies; defaultValues must be patched separately.
-	if falcoConfig != nil && falcoConfig.EngineConfig != nil {
-		ApplyEngineConfig(defaultValues, falcoConfig.EngineConfig)
-	}
-
-	defaultManifest, renderErr := renderChart(renderer, defaultValues)
+	sharedRender, renderErr := renderChart(renderer, sharedValues)
 	if renderErr != nil {
-		return nil, nil, fmt.Errorf("rendering shared/default DaemonSet: %w", renderErr)
+		return nil, nil, fmt.Errorf("rendering shared resources: %w", renderErr)
 	}
-	sharedManifest = []byte(defaultManifest)
+	sharedManifest = []byte(sharedRender)
 	return sharedManifest, poolManifests, nil
 }
 
@@ -362,24 +351,4 @@ func ApplyEngineConfig(values map[string]any, cfg *apisservice.FalcoEngineConfig
 	}
 	falcoMap["engine"] = engineMap
 	values["falco"] = falcoMap
-}
-
-// buildDoesNotExistAffinity returns an affinity that selects nodes lacking the workerPoolLabel.
-func buildDoesNotExistAffinity() map[string]any {
-	return map[string]any{
-		"nodeAffinity": map[string]any{
-			"requiredDuringSchedulingIgnoredDuringExecution": map[string]any{
-				"nodeSelectorTerms": []any{
-					map[string]any{
-						"matchExpressions": []any{
-							map[string]any{
-								"key":      v1beta1constants.LabelWorkerPool,
-								"operator": "DoesNotExist",
-							},
-						},
-					},
-				},
-			},
-		},
-	}
 }

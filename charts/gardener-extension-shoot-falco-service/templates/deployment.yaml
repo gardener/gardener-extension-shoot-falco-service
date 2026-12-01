@@ -73,6 +73,30 @@ spec:
         args:
         - --config-file=/etc/extension-config/config.yaml
         - --leader-election-id={{ include "leaderelectionid" . }}
+        # --extension-classes selects which Extension classes this controller reconciles.
+        # Valid values are any comma-separated subset of: shoot, seed, garden.
+        # Precedence:
+        #   1. An explicit .Values.extensionClasses always wins. The gardener-operator sets this
+        #      explicitly for shoot/seed deployments (via the OperatorExtension resource), so this
+        #      is the normal path in a real landscape.
+        #   2. Otherwise, a runtime-cluster deployment maps to the "garden" class.
+        #   3. Otherwise, default to "shoot,seed" (a regular Gardener seed that reconciles its
+        #      shoots and, optionally, itself).
+        {{- if .Values.extensionClasses }}
+        - --extension-classes={{ join "," .Values.extensionClasses }}
+        {{- else if .Values.gardener.runtimeCluster.enabled }}
+        # NOTE: gardener.runtimeCluster.enabled is injected by the gardener-operator for runtime
+        # deployments but is deprecated upstream; once this chart depends on a Gardener version that
+        # provides the gardener.clusterTypes map, switch this to
+        # (index .Values.gardener.clusterTypes "garden-runtime-cluster").
+        - --extension-classes=garden
+        {{- else }}
+        # REMINDER: there is no condition here for a self-hosted shoot ("soil") seed. The operator
+        # exposes gardener.clusterTypes."self-hosted-shoot-cluster", but that is newer than the
+        # Gardener version this chart depends on and is not used in our infrastructure yet. When it
+        # is adopted, add an "else if" mapping it to "seed" above this default.
+        - --extension-classes=shoot,seed
+        {{- end }}
         env:
         - name: LEADER_ELECTION_NAMESPACE
           valueFrom:
@@ -85,6 +109,10 @@ spec:
         {{- if .Values.imageVectorOverwrite }}
         - name: IMAGEVECTOR_OVERWRITE
           value: /charts_overwrite/images_overwrite.yaml
+        {{- end }}
+        {{- if .Values.gardenKubeconfigSecretName }}
+        - name: GARDEN_KUBECONFIG
+          value: /etc/garden-kubeconfig/kubeconfig
         {{- end }}
         {{- if .Values.resources }}
         resources:
@@ -101,6 +129,11 @@ spec:
           mountPath: /charts_overwrite/
           readOnly: true
         {{ end }}
+        {{- if .Values.gardenKubeconfigSecretName }}
+        - name: garden-kubeconfig
+          mountPath: /etc/garden-kubeconfig
+          readOnly: true
+        {{- end }}
       volumes:
       - name: extension-shoot-falco-service-config
         secret:
@@ -113,4 +146,9 @@ spec:
         configMap:
           name: gardener-extension-{{ .Values.serviceName }}-imagevector-overwrite
           defaultMode: 420
+      {{- end }}
+      {{- if .Values.gardenKubeconfigSecretName }}
+      - name: garden-kubeconfig
+        secret:
+          secretName: {{ .Values.gardenKubeconfigSecretName }}
       {{- end }}
