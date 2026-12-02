@@ -91,3 +91,8 @@ configuration options is available [here](falco-configuration.md).
 
 [Falco profiles](falco-profile.md) contain information on available Falco 
 versions and their support status.
+
+Besides shoot clusters, Falco can also be deployed on seeds (including
+non-Gardener-managed *soils*) and the runtime (garden) cluster. See
+[Deploying Falco on seeds and the runtime cluster](deploying-on-seeds-and-runtime.md)
+for how this differs from shoot deployments and the associated pitfalls.

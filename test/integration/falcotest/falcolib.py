@@ -1349,17 +1349,50 @@ def delete_pod(api_client, namespace: str, pod_name: str):
             raise
 
 
+def wait_for_falco_detecting(api_client, namespace: str, timeout_seconds: int = 180) -> bool:
+    """Wait until Falco has attached its driver and started reading syscalls.
+
+    A DaemonSet reporting Ready does NOT mean Falco is already detecting: the modern
+    BPF probe is attached a few seconds later, and only then are events generated in the
+    meantime observed. We poll the Falco pod logs for the "Opening 'syscall' source" /
+    "Starting health webserver" markers that indicate the engine is live, so callers do
+    not run the event generator into a probe that is not attached yet.
+    """
+    logger.info(f"Waiting for Falco to start detecting in {namespace}")
+    markers = ("opening 'syscall' source", "starting internal webserver", "starting health webserver")
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        logs = pod_logs_from_label_selector(api_client, namespace, falco_pod_label_selector)
+        for _, text in logs.items():
+            low = (text or "").lower()
+            if any(m in low for m in markers):
+                logger.info("Falco engine is live (syscall source opened)")
+                return True
+        time.sleep(5)
+    logger.info("Timed out waiting for Falco to start detecting (continuing anyway)")
+    return False
+
+
 def falcosidekick_received_event(api_client, namespace: str,
-                                 timeout_seconds: int = 120) -> bool:
+                                 timeout_seconds: int = 240) -> bool:
     """Poll the falcosidekick logs for evidence that it received a Falco event.
 
-    falcosidekick logs `Falco's payload :` (debug) when it receives an event
-    from Falco.  Returns True as soon as that marker appears in any
-    falcosidekick pod's logs within the timeout.
+    falcosidekick logs `Falco's payload :` (debug) when it receives an event from Falco.
+    Returns True as soon as that marker appears in any falcosidekick pod's logs within the
+    timeout.
+
+    Note on timing: Falco needs a short warmup after its DaemonSet reports Ready before the
+    BPF probe is attached and events are detected. Callers should keep a looping event
+    generator running for the whole window, and this poll uses a generous default timeout so
+    the warmup does not cause a spurious failure.
     """
     logger.info(f"Checking falcosidekick logs in {namespace} for received events")
     deadline = time.time() + timeout_seconds
-    marker = "falco's payload"
+    # falcosidekick logs "Falco's payload :" (debug) when it receives an event. We match on
+    # "payload :" rather than the full phrase because the Kubernetes client returns the log with
+    # the apostrophe in "Falco's" backslash-escaped ("Falco\'s"), which would defeat a match on
+    # the literal "falco's payload".
+    marker = "payload :"
     while time.time() < deadline:
         logs = pod_logs_from_label_selector(
             api_client, namespace, falcosidekick_pod_label_selector)

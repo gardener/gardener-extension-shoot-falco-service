@@ -214,6 +214,12 @@ func (a *actuator) Reconcile(ctx context.Context, log logr.Logger, ex *extension
 		}
 	case extensionsv1alpha1.ExtensionClassSeed:
 		// Re-fetch the seed on every reconcile so spec.resources changes are picked up without restart.
+		// a.seed is populated from SEED_NAME at startup; it must be set for a seed-class extension.
+		// If it is nil here, the controller was started without SEED_NAME while still being asked to
+		// reconcile a seed-class Extension — a serious misconfiguration we surface instead of panicking.
+		if a.seed == nil {
+			return fmt.Errorf("cannot reconcile seed-class Extension: no seed is configured (SEED_NAME was not set at startup)")
+		}
 		var seedErr error
 		currentSeed, seedErr = getSeed(ctx, a.gardenClient, a.seed.Name)
 		if seedErr != nil {
@@ -667,6 +673,13 @@ func getSeed(ctx context.Context, client *dynamic.DynamicClient, seedName string
 // Replicating the whole Garden resource set would copy unrelated secrets into the
 // extension namespace, which is a needless exposure.
 func reconcileGardenRefSecrets(ctx context.Context, c client.Client, namespace string, resources []gardenerv1beta1.NamedResourceReference, referenced sets.Set[string]) error {
+	// ownerLabels mark every ref- object this extension projects, so prune can later remove only
+	// our own copies and never touch resources that happen to share the ref- name prefix.
+	ownerLabels := map[string]string{constants.GardenRefResourceLabel: "true"}
+
+	// Track the ref- names we (re)create this round so we can prune stale ones afterwards.
+	wanted := sets.New[string]()
+
 	for _, ref := range resources {
 		if !referenced.Has(ref.Name) {
 			continue
@@ -674,6 +687,7 @@ func reconcileGardenRefSecrets(ctx context.Context, c client.Client, namespace s
 		if ref.ResourceRef.APIVersion != "v1" {
 			continue
 		}
+		dstName := "ref-" + ref.ResourceRef.Name
 		switch ref.ResourceRef.Kind {
 		case "Secret":
 			src := &corev1.Secret{}
@@ -681,45 +695,90 @@ func reconcileGardenRefSecrets(ctx context.Context, c client.Client, namespace s
 				return fmt.Errorf("failed to read referenced secret %s: %w", ref.ResourceRef.Name, err)
 			}
 			dst := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: namespace,
-					Name:      "ref-" + ref.ResourceRef.Name,
-				},
-				Data: src.Data,
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: dstName, Labels: ownerLabels},
+				Data:       src.Data,
 			}
-			if err := client.IgnoreAlreadyExists(c.Create(ctx, dst)); err != nil {
-				existing := &corev1.Secret{}
-				if getErr := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dst.Name}, existing); getErr != nil {
-					return fmt.Errorf("failed to get existing ref secret %s: %w", dst.Name, getErr)
-				}
-				existing.Data = src.Data
-				if err := c.Update(ctx, existing); err != nil {
-					return fmt.Errorf("failed to update ref secret %s: %w", dst.Name, err)
-				}
+			if err := upsertRefObject(ctx, c, dst, func(existing client.Object) {
+				existing.(*corev1.Secret).Data = src.Data
+			}); err != nil {
+				return err
 			}
+			wanted.Insert(dstName)
 		case "ConfigMap":
 			src := &corev1.ConfigMap{}
 			if err := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ref.ResourceRef.Name}, src); err != nil {
 				return fmt.Errorf("failed to read referenced configmap %s: %w", ref.ResourceRef.Name, err)
 			}
 			dst := &corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{
-					Namespace: namespace,
-					Name:      "ref-" + ref.ResourceRef.Name,
-				},
+				ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: dstName, Labels: ownerLabels},
 				Data:       src.Data,
 				BinaryData: src.BinaryData,
 			}
-			if err := client.IgnoreAlreadyExists(c.Create(ctx, dst)); err != nil {
-				existing := &corev1.ConfigMap{}
-				if getErr := c.Get(ctx, client.ObjectKey{Namespace: namespace, Name: dst.Name}, existing); getErr != nil {
-					return fmt.Errorf("failed to get existing ref configmap %s: %w", dst.Name, getErr)
-				}
-				existing.Data = src.Data
-				existing.BinaryData = src.BinaryData
-				if err := c.Update(ctx, existing); err != nil {
-					return fmt.Errorf("failed to update ref configmap %s: %w", dst.Name, err)
-				}
+			if err := upsertRefObject(ctx, c, dst, func(existing client.Object) {
+				cm := existing.(*corev1.ConfigMap)
+				cm.Data = src.Data
+				cm.BinaryData = src.BinaryData
+			}); err != nil {
+				return err
+			}
+			wanted.Insert(dstName)
+		}
+	}
+
+	return pruneOrphanedGardenRefResources(ctx, c, namespace, wanted)
+}
+
+// upsertRefObject creates obj, or (only if it already exists) fetches the existing one, applies
+// mutate, and updates it. Any create error other than AlreadyExists is returned as-is rather than
+// being masked by the update path.
+func upsertRefObject(ctx context.Context, c client.Client, obj client.Object, mutate func(existing client.Object)) error {
+	err := c.Create(ctx, obj)
+	if err == nil {
+		return nil
+	}
+	if !apierror.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create ref resource %s: %w", obj.GetName(), err)
+	}
+	existing := obj.DeepCopyObject().(client.Object)
+	if getErr := c.Get(ctx, client.ObjectKeyFromObject(obj), existing); getErr != nil {
+		return fmt.Errorf("failed to get existing ref resource %s: %w", obj.GetName(), getErr)
+	}
+	mutate(existing)
+	if updErr := c.Update(ctx, existing); updErr != nil {
+		return fmt.Errorf("failed to update ref resource %s: %w", obj.GetName(), updErr)
+	}
+	return nil
+}
+
+// pruneOrphanedGardenRefResources deletes ref- Secrets/ConfigMaps that this extension previously
+// projected (identified by GardenRefResourceLabel) but that are no longer in wanted — e.g. because
+// the destination or custom rule that referenced them was removed from the FalcoServiceConfig.
+// Only labelled objects are ever considered, so resources the extension does not own are never touched.
+func pruneOrphanedGardenRefResources(ctx context.Context, c client.Client, namespace string, wanted sets.Set[string]) error {
+	ownerSelector := client.MatchingLabels{constants.GardenRefResourceLabel: "true"}
+
+	secrets := &corev1.SecretList{}
+	if err := c.List(ctx, secrets, client.InNamespace(namespace), ownerSelector); err != nil {
+		return fmt.Errorf("failed to list projected ref secrets: %w", err)
+	}
+	for i := range secrets.Items {
+		s := &secrets.Items[i]
+		if !wanted.Has(s.Name) {
+			if err := client.IgnoreNotFound(c.Delete(ctx, s)); err != nil {
+				return fmt.Errorf("failed to delete orphaned ref secret %s: %w", s.Name, err)
+			}
+		}
+	}
+
+	configMaps := &corev1.ConfigMapList{}
+	if err := c.List(ctx, configMaps, client.InNamespace(namespace), ownerSelector); err != nil {
+		return fmt.Errorf("failed to list projected ref configmaps: %w", err)
+	}
+	for i := range configMaps.Items {
+		cm := &configMaps.Items[i]
+		if !wanted.Has(cm.Name) {
+			if err := client.IgnoreNotFound(c.Delete(ctx, cm)); err != nil {
+				return fmt.Errorf("failed to delete orphaned ref configmap %s: %w", cm.Name, err)
 			}
 		}
 	}

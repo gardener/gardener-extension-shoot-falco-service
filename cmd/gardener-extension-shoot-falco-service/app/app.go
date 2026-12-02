@@ -153,6 +153,14 @@ func NewControllerManagerCommand(ctx context.Context) *cobra.Command {
 
 			lifecycle.DefaultAddOptions.ExtensionClasses = slices.Clone(generalOpts.Completed().ExtensionClasses)
 
+			// --extension-classes selects which Extension classes this controller reconciles.
+			// There is intentionally no default: an empty value would silently register the
+			// controller for zero classes and reconcile nothing. The deployment chart always
+			// passes it, so an empty value here indicates a misconfiguration we fail fast on.
+			if len(lifecycle.DefaultAddOptions.ExtensionClasses) == 0 {
+				return fmt.Errorf("no extension classes configured: --extension-classes must list at least one of shoot, seed, garden")
+			}
+
 			profile.NewFalcoProfileManager(dynamicGardenCluster)
 
 			if err := lifecycle.AddToManager(ctx, mgr); err != nil {

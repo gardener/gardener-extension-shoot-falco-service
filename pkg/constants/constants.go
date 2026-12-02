@@ -37,6 +37,11 @@ const (
 	// can be listed and cleaned up when pools are removed.
 	PoolManagedResourceLabel = "falco.gardener.cloud/pool-managed-resource"
 
+	// GardenRefResourceLabel marks the ref-<name> Secrets/ConfigMaps that the extension
+	// projects into its own namespace for garden-class deployments. It lets the extension
+	// prune its own projected copies without ever touching resources it does not own.
+	GardenRefResourceLabel = "falco.gardener.cloud/garden-ref-resource"
+
 	// Name of the Falco certificate secret file in shoot namespace
 	FalcoCertificatesSecretName = GardenerExtensionServiceName + "-certificates"
 

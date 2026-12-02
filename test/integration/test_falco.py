@@ -15,7 +15,7 @@ from falcotest.falcolib import ensure_extension_not_deployed, get_falco_extensio
             get_deprecated_falco_version, run_falco_event_generator, \
             falcosidekick_pod_label_selector, pod_logs_from_label_selector, \
             add_falco_to_shoot, wait_for_extension_deployed, \
-            falco_pod_label_selector, get_secret, label_node, \
+            falco_pod_label_selector, get_secret, get_configmap, label_node, \
             get_token_lifetime, get_token_public_key, delete_configmaps, \
             delete_event_generator_pod, get_nodes, get_falco_pods, \
             get_falco_sidekick_pods, \
@@ -35,7 +35,8 @@ from falcotest.falcolib import ensure_extension_not_deployed, get_falco_extensio
             wait_for_namespace, wait_for_namespace_absent, \
             wait_for_daemonset_ready, wait_for_deployment_available, \
             run_event_generator_in_namespace, delete_pod, \
-            falcosidekick_received_event, falco_seed_namespace
+            falcosidekick_received_event, falco_seed_namespace, \
+            wait_for_falco_detecting
 
 
 logger = logging.getLogger(__name__)
@@ -798,12 +799,13 @@ def test_adaptive_resources(
         logger.info("Per-pool DaemonSets present; falco and falco-default absent")
 
         # ------------------------------------------------------------------
-        # 2. Shared resources (falcosidekick) are still deployed even though the
-        #    shared render no longer emits a DaemonSet.
+        # 2. Shared resources are still deployed even though the shared render no
+        #    longer emits a DaemonSet. The falco-rules ConfigMap comes from the shared
+        #    ManagedResource and is present regardless of the event destination
+        #    (falcosidekick is only deployed for forwarding destinations, not stdout).
         # ------------------------------------------------------------------
-        sidekick_pods = get_falco_sidekick_pods(shoot_api_client)
-        assert len(sidekick_pods) > 0, "falcosidekick pods not found (shared resources missing)"
-        logger.info("Shared resources present (falcosidekick running)")
+        get_configmap(shoot_api_client, "kube-system", "falco-rules")
+        logger.info("Shared resources present (falco-rules ConfigMap found)")
 
         # ------------------------------------------------------------------
         # 3. Per-pool DaemonSets carry the correct nodeSelector
@@ -995,11 +997,11 @@ def test_adaptive_resources_per_pool_override(
         logger.info("Large pool uses per-pool cpu override with global memory fallback")
 
         # ------------------------------------------------------------------
-        # 3. Shared resources (falcosidekick) are deployed
+        # 3. Shared resources are deployed (falco-rules ConfigMap from the shared
+        #    ManagedResource); destination is stdout, so no falcosidekick is expected.
         # ------------------------------------------------------------------
-        sidekick_pods = get_falco_sidekick_pods(shoot_api_client)
-        assert len(sidekick_pods) > 0, "falcosidekick pods not found (shared resources missing)"
-        logger.info("Shared resources present (falcosidekick running)")
+        get_configmap(shoot_api_client, "kube-system", "falco-rules")
+        logger.info("Shared resources present (falco-rules ConfigMap found)")
 
         # ------------------------------------------------------------------
         # 4. SystemComponentsHealthy=True
@@ -1204,10 +1206,13 @@ def test_falco_on_non_gardener_managed_seed(
         assert "falco" in falco_dss, f"falco DaemonSet missing on seed (found {falco_dss})"
 
         # --- End-to-end: generate an event, confirm falcosidekick sees it --
+        # A Ready DaemonSet does not mean Falco is detecting yet; wait for the BPF probe to
+        # attach before generating events, then keep a looping generator running while we poll.
+        wait_for_falco_detecting(seed_api_client, falco_seed_namespace, timeout_seconds=180)
         run_event_generator_in_namespace(seed_api_client, namespace="default")
         try:
             received = falcosidekick_received_event(
-                seed_api_client, falco_seed_namespace, timeout_seconds=150)
+                seed_api_client, falco_seed_namespace, timeout_seconds=240)
             assert received, (
                 "falcosidekick did not report receiving a Falco event "
                 "(expected \"Falco's payload\" in its logs)"
