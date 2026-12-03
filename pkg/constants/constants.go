@@ -66,7 +66,6 @@ const (
 
 	FalcoEventDestinationStdout     = "stdout"
 	FalcoEventDestinationLogging    = "logging"
-	FalcoEventDestinationCentral    = "central"
 	FalcoEventDestinationCustom     = "custom"
 	FalcoEventDestinationOpenSearch = "opensearch"
 	FalcoEventDestinationSplunk     = "splunk"
@@ -93,7 +92,6 @@ const (
 	CustomRulesMaxSize = 1048576 // 1 << 20 == 1MiB
 
 	NamespaceEnableAnnotation         = "falco.gardener.cloud/enabled"
-	NamespaceCentralLoggingAnnotation = "falco.gardener.cloud/central-logging"
 	SkipDefaultDestinationsAnnotation = "falco.gardener.cloud/skip-default-destinations"
 
 	// limit the number of rule files with custom rules per config map
@@ -105,11 +103,10 @@ const (
 )
 
 var (
-	AlwaysEnabledNamespaces         = []string{"garden"}
-	CentralLoggingAllowedNamespaces = []string{"garden"}
-	AllowedDestinations             = []string{FalcoEventDestinationCentral, FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsSeed         = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsGarden       = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AlwaysEnabledNamespaces   = []string{"garden"}
+	AllowedDestinations       = []string{FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsSeed   = []string{FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsGarden = []string{FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
 
 	// Default Event logger if not specified in controller configuration
 	// (apis.Falco.DefaultEventDestination)
@@ -126,6 +123,5 @@ var (
 		FalcoEventDestinationCustom:     {"webhook"},
 		FalcoEventDestinationOpenSearch: {"elasticsearch"},
 		FalcoEventDestinationSplunk:     {"splunk"},
-		FalcoEventDestinationCentral:    {"webhook"},
 	}
 )

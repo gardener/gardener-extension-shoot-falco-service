@@ -41,9 +41,6 @@ type Falco struct {
 	// +optional
 	GardenPriorityClassName *string `json:"gardenPriorityClassName,omitempty"`
 
-	// Central storage configuration
-	CentralStorage *CentralStorageConfig `json:"centralStorage,omitempty"`
-
 	// Cluster identity token configuration for global default destinations
 	// +optional
 	ClusterIdentityToken *ClusterIdentityTokenConfig `json:"clusterIdentityToken,omitempty"`
@@ -57,7 +54,7 @@ type Falco struct {
 	CertificateRenewAfter *metav1.Duration `json:"certificateRenewAfter,omitempty"`
 
 	// Default event logger
-	// possible values are: "none", "central", "cluster", "webhook"
+	// possible values are: "none", "cluster", "webhook"
 	DefaultEventDestination *string `json:"defaultEventDestination,omitempty"`
 
 	// Global default destinations applied to all shoots unless opted out
@@ -83,25 +80,6 @@ type FalcosidekickOutput struct {
 	Key string `json:"key"`
 	// Configuration values for the output (may contain template variables)
 	Value *runtime.RawExtension `json:"value,omitempty"`
-}
-
-// Central storage configuration
-type CentralStorageConfig struct {
-	// Token lifetime
-	// +optional
-	TokenLifetime *metav1.Duration `json:"tokenLifetime,omitempty"`
-
-	// Private key for token issuer
-	// +optional
-	TokenIssuerPrivateKey string `json:"tokenIssuerPrivateKey,omitempty"`
-
-	// Ingestor URL
-	// +optional
-	URL string `json:"url,omitempty"`
-
-	// Central storage configuration enabled
-	// +optional
-	Enabled bool `json:"enabled,omitempty"`
 }
 
 // AdditionalConfig holds configuration for additional seed-level resources.

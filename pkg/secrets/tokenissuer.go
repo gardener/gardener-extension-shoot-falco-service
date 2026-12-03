@@ -50,10 +50,6 @@ func (t *TokenIssuer) loadKey(keyPEM string) error {
 	return nil
 }
 
-func (t *TokenIssuer) calculateExpiryDate() time.Time {
-	return time.Now().Add(t.tokenValidity.Duration)
-}
-
 const (
 	// minRefreshBefore is the minimum time before expiry at which a token is refreshed.
 	// Even for very short-lived tokens, we refresh at least 1 hour before expiry.
@@ -70,41 +66,11 @@ func refreshThreshold(validity time.Duration) time.Duration {
 	return threshold
 }
 
-func (t *TokenIssuer) IssueToken(clusterIdentity string) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-
-	if cached, ok := t.cache[clusterIdentity]; ok {
-		// Return cached token if remaining lifetime is above the refresh threshold
-		remaining := time.Until(cached.expiresAt)
-		if remaining > refreshThreshold(t.tokenValidity.Duration) {
-			return cached.token, nil
-		}
-	}
-
-	expiresAt := t.calculateExpiryDate()
-	token := jwt.NewWithClaims(jwt.SigningMethodRS256, jwt.MapClaims{
-		"gardener-falco": map[string]string{
-			"cluster-identity": clusterIdentity,
-		},
-		"iss": "urn:gardener:gardener-falco-extension",
-		"aud": "falco-db",
-		"exp": expiresAt.Unix(),
-	})
-	signed, err := token.SignedString(t.privateKey)
-	if err != nil {
-		return "", err
-	}
-
-	t.cache[clusterIdentity] = cachedToken{token: signed, expiresAt: expiresAt}
-	return signed, nil
-}
-
 func (t *TokenIssuer) IssueClusterIdentityToken(clusterIdentity string) (string, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	// Use a prefixed key to separate from IssueToken cache entries
+	// Prefix the cache key for historical reasons.
 	cacheKey := "cit:" + clusterIdentity
 
 	if cached, ok := t.cache[cacheKey]; ok {
