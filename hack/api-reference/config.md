@@ -96,80 +96,6 @@ string
 </table>
 
 
-<h3 id="centralstorageconfig">CentralStorageConfig
-</h3>
-
-
-<p>
-(<em>Appears on:</em><a href="#falco">Falco</a>)
-</p>
-
-<p>
-Central storage configuration
-</p>
-
-<table>
-<thead>
-<tr>
-<th>Field</th>
-<th>Description</th>
-</tr>
-</thead>
-<tbody>
-
-<tr>
-<td>
-<code>tokenLifetime</code></br>
-<em>
-<a href="https://kubernetes.io/docs/reference/generated/kubernetes-api/v1.33/#duration-v1-meta">Duration</a>
-</em>
-</td>
-<td>
-<em>(Optional)</em>
-<p>Token lifetime</p>
-</td>
-</tr>
-<tr>
-<td>
-<code>tokenIssuerPrivateKey</code></br>
-<em>
-string
-</em>
-</td>
-<td>
-<em>(Optional)</em>
-<p>Private key for token issuer</p>
-</td>
-</tr>
-<tr>
-<td>
-<code>url</code></br>
-<em>
-string
-</em>
-</td>
-<td>
-<em>(Optional)</em>
-<p>Ingestor URL</p>
-</td>
-</tr>
-<tr>
-<td>
-<code>enabled</code></br>
-<em>
-boolean
-</em>
-</td>
-<td>
-<em>(Optional)</em>
-<p>Central storage configuration enabled</p>
-</td>
-</tr>
-
-</tbody>
-</table>
-
-
 <h3 id="clusteridentitytokenconfig">ClusterIdentityTokenConfig
 </h3>
 
@@ -300,17 +226,6 @@ string
 </tr>
 <tr>
 <td>
-<code>centralStorage</code></br>
-<em>
-<a href="#centralstorageconfig">CentralStorageConfig</a>
-</em>
-</td>
-<td>
-<p>Central storage configuration</p>
-</td>
-</tr>
-<tr>
-<td>
 <code>clusterIdentityToken</code></br>
 <em>
 <a href="#clusteridentitytokenconfig">ClusterIdentityTokenConfig</a>
@@ -353,7 +268,7 @@ string
 </em>
 </td>
 <td>
-<p>Default event logger<br />possible values are: "none", "central", "cluster", "webhook"</p>
+<p>Default event logger<br />possible values are: "none", "cluster", "webhook"</p>
 </td>
 </tr>
 <tr>

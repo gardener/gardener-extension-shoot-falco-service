@@ -216,7 +216,6 @@ var (
 	}
 
 	// version-dependent; initialized in initVersionedConfigs() via BeforeSuite
-	falcoServiceConfigCentralStdout           *service.FalcoServiceConfig
 	falcoServiceConfigCustomWebhookWithSecret *service.FalcoServiceConfig
 	falcoServiceConfigCluster                 *service.FalcoServiceConfig
 	falcoServiceConfigOpenSearch              *service.FalcoServiceConfig
@@ -487,24 +486,8 @@ func initVersionedConfigs() {
 		Rules: &service.Rules{
 			StandardRules: []string{"falco-rules"},
 		},
-		Destinations: []service.Destination{{Name: "central"}},
-	}
-	falcoServiceConfigCentralStdout = &service.FalcoServiceConfig{
-		FalcoVersion: stringValue(testFalcoVersion),
-		Rules: &service.Rules{
-			StandardRules: []string{"falco-rules"},
-			CustomRules: []service.CustomRule{
-				{ResourceName: "rules1"},
-				{ResourceName: "rules3"},
-			},
-		},
 		Destinations: []service.Destination{
-			{Name: "central"},
-			{Name: "stdout"},
-		},
-		NodeSelector: &map[string]string{
-			"key1": "value1",
-			"key2": "value2",
+			{Name: "opensearch", ResourceSecretName: stringValue("opensearch-config")},
 		},
 	}
 	falcoServiceConfigCustomWebhookWithSecret = &service.FalcoServiceConfig{
@@ -568,13 +551,11 @@ func zip(data string) []byte {
 	return buf.Bytes()
 }
 
-var _ = Describe("Test value generation for helm chart without central storage", Label("falcovalues"), func() {
+var _ = Describe("Test value generation for helm chart", Label("falcovalues"), func() {
 
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 		logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 
 		os.Setenv("GODEBUG", "rsa1024min=0") // allow smaller keysize for testing
@@ -1087,121 +1068,15 @@ var _ = Describe("Test value generation for helm chart without central storage",
 	})
 })
 
-var _ = Describe("It can handle central destination", Label("falcovalues"), func() {
-	var url string
+var _ = Describe("stdout-only destination", Label("falcovalues"), func() {
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-
-		lifetime, err := time.ParseDuration("1h")
-		Expect(err).To(BeNil())
-
-		url = "https://ingestor.example.com"
-		extensionConfiguration.Falco.CentralStorage = &config.CentralStorageConfig{
-			TokenLifetime:         &metav1.Duration{Duration: lifetime},
-			TokenIssuerPrivateKey: tokenIssuerPrivateKey,
-			URL:                   url,
-		}
-
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 		logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 
 		os.Setenv("GODEBUG", "rsa1024min=0") // allow smaller keysize for testing
 		os.Setenv("TESTING", "true")
 		secrets.KeyBitSize = 1024
-	})
-
-	It("Can handle missing central storage", func(ctx SpecContext) {
-		reconcileCtx := baseReconcileCtx(falcoServiceConfigCentralStdout)
-		configBuilder.config.Falco.CentralStorage = nil
-		_, err := configBuilder.BuildFalcoValues(context.TODO(), logger, reconcileCtx)
-		Expect(err).NotTo(BeNil())
-		Expect(err.Error()).To(ContainSubstring("central storage is not configured"))
-
-		configBuilder.config.Falco.CentralStorage = &config.CentralStorageConfig{
-			TokenLifetime:         &metav1.Duration{Duration: 0},
-			TokenIssuerPrivateKey: tokenIssuerPrivateKey,
-			URL:                   "",
-		}
-		_, err = configBuilder.BuildFalcoValues(context.TODO(), logger, reconcileCtx)
-		Expect(err).NotTo(BeNil())
-		Expect(err.Error()).To(ContainSubstring("central storage URL was not provided"))
-
-		configBuilder.config.Falco.CentralStorage = &config.CentralStorageConfig{
-			TokenLifetime:         &metav1.Duration{Duration: 0},
-			TokenIssuerPrivateKey: "",
-			URL:                   "abcde",
-		}
-		_, err = configBuilder.BuildFalcoValues(context.TODO(), logger, reconcileCtx)
-		Expect(err).NotTo(BeNil())
-		Expect(err.Error()).To(ContainSubstring("central storage token issuer private key was not provided"))
-	})
-
-	It("Test central and stdout functionality", func(ctx SpecContext) {
-		shootReconcileCtx.FalcoServiceConfig = falcoServiceConfigCentralStdout
-		values, err := configBuilder.BuildFalcoValues(context.TODO(), logger, shootReconcileCtx)
-		Expect(err).To(BeNil())
-
-		js, err := json.MarshalIndent((values), "", "    ")
-		Expect(err).To(BeNil())
-		Expect(len(js)).To(BeNumerically(">", 100))
-
-		Expect(shootReconcileCtx.FalcosidekickEnabled).To(BeTrue())
-
-		configFalco := values["falco"].(map[string]any)
-		Expect(configFalco).To(HaveKey("stdout_output"))
-
-		stdout := configFalco["stdout_output"].(map[string]bool)
-		Expect(stdout).To(HaveKey("enabled"))
-		Expect(stdout["enabled"]).To(BeTrue())
-
-		customRules, err := configBuilder.extractCustomRules(shootReconcileCtx)
-		Expect(err).To(BeNil())
-		Expect(len(customRules)).To(Equal(2))
-		Expect(customRules[0].RefName).To(Equal("rules1"))
-		Expect(customRules[1].RefName).To(Equal("rules3"))
-
-		configSidekick := values["falcosidekick"].(map[string]any)["config"].(map[string]any)
-		Expect(configSidekick).To(HaveKey("webhook"))
-
-		webhook := configSidekick["webhook"].(map[string]any)
-		Expect(webhook).To(HaveKey("address"))
-		Expect(webhook["address"].(string)).To(Equal(configBuilder.config.Falco.CentralStorage.URL))
-		Expect(webhook).To(HaveKey("checkcert"))
-		Expect(webhook["checkcert"].(bool)).To(BeTrue())
-		Expect(webhook).To(HaveKey("customheaders"))
-		Expect(webhook["customheaders"].(map[string]string)["Authorization"]).To(ContainSubstring("Bearer"))
-		Expect(webhook).To(HaveKey("address"))
-		Expect(webhook["address"].(string)).To(Equal(url))
-
-		authHeader := webhook["customheaders"].(map[string]string)["Authorization"]
-		Expect(authHeader).To(MatchRegexp(`Bearer\s[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+\.[A-Za-z0-9-_]+`))
-	})
-
-	It("should build values with central and stdout destinations", func() {
-		shootReconcileCtx.FalcoServiceConfig = falcoServiceConfigCentralStdout
-		values, err := configBuilder.BuildFalcoValues(context.TODO(), logger, shootReconcileCtx)
-		Expect(err).To(BeNil())
-		Expect(values).NotTo(BeNil())
-
-		// Validate central destination
-		config := values["falcosidekick"].(map[string]any)["config"].(map[string]any)
-		Expect(config).To(HaveKey("webhook"))
-
-		webhook := config["webhook"].(map[string]any)
-		Expect(webhook).To(HaveKey("address"))
-		Expect(webhook["address"].(string)).To(Equal(configBuilder.config.Falco.CentralStorage.URL))
-		Expect(webhook).To(HaveKey("checkcert"))
-		Expect(webhook["checkcert"].(bool)).To(BeTrue())
-
-		// Validate stdout destination
-		configFalco := values["falco"].(map[string]any)
-		Expect(configFalco).To(HaveKey("stdout_output"))
-
-		stdout := configFalco["stdout_output"].(map[string]bool)
-		Expect(stdout).To(HaveKey("enabled"))
-		Expect(stdout["enabled"]).To(BeTrue())
 	})
 
 	It("should not enable falcosidekick with stdout-only destination", func() {
@@ -1216,9 +1091,7 @@ var _ = Describe("Getter for custom rules", Label("falcovalues"), func() {
 
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 		logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 	})
 
@@ -1239,9 +1112,7 @@ var _ = Describe("Getter for Falco rules", Label("falcovalues"), func() {
 
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 	})
 
 	It("can identify falco version and rules mismatches", func(ctx SpecContext) {
@@ -1257,9 +1128,7 @@ var _ = Describe("loadRulesFromRulesFiles", func() {
 
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 		logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 	})
 
@@ -1430,9 +1299,7 @@ key1:
 var _ = Describe("BuildFalcoValues", func() {
 	BeforeEach(func() {
 		fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-		tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-		Expect(err).To(BeNil())
-		configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+		configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 		logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 	})
 
@@ -1514,11 +1381,7 @@ var _ = Describe("BuildFalcoValues", func() {
 			IsShootDeployment:  false,
 			ClusterIdentity:    stringValue("seed-cluster-identity"),
 			ClusterName:        "seed-cluster",
-		}
-		configBuilder.config.Falco.CentralStorage = &config.CentralStorageConfig{
-			TokenLifetime:         &metav1.Duration{Duration: 0},
-			TokenIssuerPrivateKey: tokenIssuerPrivateKey,
-			URL:                   "dummy",
+			ResourceSection:    shootSpec.Shoot.Spec.Resources,
 		}
 		values, err := configBuilder.BuildFalcoValues(context.TODO(), logger, seedReconcileCtx)
 		Expect(err).To(BeNil())
@@ -1548,9 +1411,7 @@ var _ = Describe("BuildFalcoValues", func() {
 	Describe("#PodResources", func() {
 		BeforeEach(func() {
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).To(BeNil())
-			configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+			configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 			logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 		})
 
@@ -1810,9 +1671,7 @@ var _ = Describe("BuildFalcoValues", func() {
 			}
 
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).NotTo(HaveOccurred())
-			builder := NewConfigBuilder(fakeclient, tokenIssuer, nil, configWithGlobalDefault, falcoProfileManager)
+			builder := NewConfigBuilder(fakeclient, nil, configWithGlobalDefault, falcoProfileManager)
 
 			falcoConf := &service.FalcoServiceConfig{
 				FalcoVersion: stringValue(testFalcoVersion),
@@ -1848,9 +1707,7 @@ var _ = Describe("BuildFalcoValues", func() {
 			}
 
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).NotTo(HaveOccurred())
-			builder := NewConfigBuilder(fakeclient, tokenIssuer, nil, configWithoutGlobalDefaults, falcoProfileManager)
+			builder := NewConfigBuilder(fakeclient, nil, configWithoutGlobalDefaults, falcoProfileManager)
 
 			falcoConf := &service.FalcoServiceConfig{
 				FalcoVersion: stringValue(testFalcoVersion),
@@ -1893,11 +1750,9 @@ var _ = Describe("BuildFalcoValues", func() {
 			}
 
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).NotTo(HaveOccurred())
 			clusterIdentityTokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: 7 * 24 * time.Hour})
 			Expect(err).NotTo(HaveOccurred())
-			builder := NewConfigBuilder(fakeclient, tokenIssuer, clusterIdentityTokenIssuer, configWithToken, falcoProfileManager)
+			builder := NewConfigBuilder(fakeclient, clusterIdentityTokenIssuer, configWithToken, falcoProfileManager)
 
 			falcoConf := &service.FalcoServiceConfig{
 				FalcoVersion: stringValue(testFalcoVersion),
@@ -1946,9 +1801,7 @@ var _ = Describe("BuildFalcoValues", func() {
 			}
 
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).NotTo(HaveOccurred())
-			builder := NewConfigBuilder(fakeclient, tokenIssuer, nil, configWithDomain, falcoProfileManager)
+			builder := NewConfigBuilder(fakeclient, nil, configWithDomain, falcoProfileManager)
 
 			falcoConf := &service.FalcoServiceConfig{
 				FalcoVersion: stringValue(testFalcoVersion),
@@ -1990,9 +1843,7 @@ var _ = Describe("BuildFalcoValues", func() {
 			}
 
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).NotTo(HaveOccurred())
-			builder := NewConfigBuilder(fakeclient, tokenIssuer, nil, configNoIssuer, falcoProfileManager)
+			builder := NewConfigBuilder(fakeclient, nil, configNoIssuer, falcoProfileManager)
 
 			falcoConf := &service.FalcoServiceConfig{
 				FalcoVersion: stringValue(testFalcoVersion),
@@ -2019,9 +1870,7 @@ var _ = Describe("BuildFalcoValues", func() {
 	Describe("#ShootPurpose", func() {
 		BeforeEach(func() {
 			fakeclient := crfake.NewFakeClient(rulesConfigMap, webhookSecrets)
-			tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, &metav1.Duration{Duration: constants.DefaultTokenLifetime})
-			Expect(err).To(BeNil())
-			configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, nil, extensionConfiguration, falcoProfileManager)
+			configBuilder = NewConfigBuilder(fakeclient, nil, extensionConfiguration, falcoProfileManager)
 			logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
 		})
 
@@ -2049,11 +1898,7 @@ var _ = Describe("BuildFalcoValues", func() {
 				IsShootDeployment:  false,
 				ClusterIdentity:    stringValue("seed-cluster-identity"),
 				ClusterName:        "seed-cluster",
-			}
-			configBuilder.config.Falco.CentralStorage = &config.CentralStorageConfig{
-				TokenLifetime:         &metav1.Duration{Duration: 0},
-				TokenIssuerPrivateKey: tokenIssuerPrivateKey,
-				URL:                   "dummy",
+				ResourceSection:    shootSpec.Shoot.Spec.Resources,
 			}
 			values, err := configBuilder.BuildFalcoValues(ctx, logger, seedReconcileCtx)
 			Expect(err).NotTo(HaveOccurred())

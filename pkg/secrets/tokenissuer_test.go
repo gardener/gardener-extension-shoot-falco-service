@@ -8,7 +8,6 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
-	"encoding/json"
 	"encoding/pem"
 	"time"
 
@@ -43,48 +42,16 @@ var _ = Describe("TokenIssuer", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("should issue a valid token with correct expiration", func() {
-		validity := metav1.Duration{Duration: 20 * time.Hour * 24}
-		issuer, err := secrets.NewTokenIssuer(validKey, &validity)
-		Expect(err).NotTo(HaveOccurred())
-
-		tokenString, err := issuer.IssueToken("MyTestCluster")
-		Expect(err).NotTo(HaveOccurred())
-
-		pubKey, err := jwt.ParseRSAPublicKeyFromPEM([]byte(validKeyPub))
-		Expect(err).NotTo(HaveOccurred())
-
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			Expect(token.Method).To(BeAssignableToTypeOf(&jwt.SigningMethodRSA{}))
-			return pubKey, nil
-		})
-		Expect(err).NotTo(HaveOccurred())
-
-		claims, ok := token.Claims.(jwt.MapClaims)
-		Expect(ok).To(BeTrue())
-
-		var tm time.Time
-		switch iat := claims["exp"].(type) {
-		case float64:
-			tm = time.Unix(int64(iat), 0)
-		case json.Number:
-			v, _ := iat.Int64()
-			tm = time.Unix(v, 0)
-		}
-
-		Expect(tm.Truncate(24 * time.Hour)).To(Equal(time.Now().Add(validity.Duration).Truncate(24 * time.Hour)))
-	})
-
 	Describe("Token Caching", func() {
 		It("should return the same token on repeated calls within validity window", func() {
 			validity := metav1.Duration{Duration: 7 * 24 * time.Hour}
 			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
 			Expect(err).NotTo(HaveOccurred())
 
-			token1, err := issuer.IssueToken("cluster-a")
+			token1, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
-			token2, err := issuer.IssueToken("cluster-a")
+			token2, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(token1).To(Equal(token2), "Expected cached token to be returned on second call")
@@ -95,10 +62,10 @@ var _ = Describe("TokenIssuer", func() {
 			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
 			Expect(err).NotTo(HaveOccurred())
 
-			tokenA, err := issuer.IssueToken("cluster-a")
+			tokenA, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
-			tokenB, err := issuer.IssueToken("cluster-b")
+			tokenB, err := issuer.IssueClusterIdentityToken("cluster-b")
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(tokenA).NotTo(Equal(tokenB), "Different clusters should get different tokens")
@@ -111,45 +78,17 @@ var _ = Describe("TokenIssuer", func() {
 			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
 			Expect(err).NotTo(HaveOccurred())
 
-			token1, err := issuer.IssueToken("cluster-a")
+			token1, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
 			// Even without sleeping, the second call should issue a new token
 			// because remaining (≈2s) < refreshThreshold (clamped to 1h)
 			time.Sleep(1100 * time.Millisecond)
 
-			token2, err := issuer.IssueToken("cluster-a")
-			Expect(err).NotTo(HaveOccurred())
-
-			Expect(token1).NotTo(Equal(token2), "Expected a new token since validity is below min refresh threshold")
-		})
-
-		It("should cache IssueClusterIdentityToken independently", func() {
-			validity := metav1.Duration{Duration: 7 * 24 * time.Hour}
-			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
-			Expect(err).NotTo(HaveOccurred())
-
-			token1, err := issuer.IssueClusterIdentityToken("cluster-a")
-			Expect(err).NotTo(HaveOccurred())
-
 			token2, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
-			Expect(token1).To(Equal(token2), "Expected cached cluster identity token to be returned")
-		})
-
-		It("should cache IssueToken and IssueClusterIdentityToken separately", func() {
-			validity := metav1.Duration{Duration: 7 * 24 * time.Hour}
-			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
-			Expect(err).NotTo(HaveOccurred())
-
-			tokenIssue, err := issuer.IssueToken("cluster-a")
-			Expect(err).NotTo(HaveOccurred())
-
-			tokenCIT, err := issuer.IssueClusterIdentityToken("cluster-a")
-			Expect(err).NotTo(HaveOccurred())
-
-			Expect(tokenIssue).NotTo(Equal(tokenCIT), "IssueToken and IssueClusterIdentityToken should produce different tokens")
+			Expect(token1).NotTo(Equal(token2), "Expected a new token since validity is below min refresh threshold")
 		})
 
 		It("should cache tokens with long validity (refresh at 60% of lifetime)", func() {
@@ -160,10 +99,10 @@ var _ = Describe("TokenIssuer", func() {
 			issuer, err := secrets.NewTokenIssuer(validKey, &validity)
 			Expect(err).NotTo(HaveOccurred())
 
-			token1, err := issuer.IssueToken("cluster-a")
+			token1, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
-			token2, err := issuer.IssueToken("cluster-a")
+			token2, err := issuer.IssueClusterIdentityToken("cluster-a")
 			Expect(err).NotTo(HaveOccurred())
 
 			Expect(token1).To(Equal(token2), "Long-lived token should be cached")

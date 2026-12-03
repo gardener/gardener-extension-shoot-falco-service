@@ -37,10 +37,6 @@ type FalcoWebhookOptions struct {
 	// if set to true, project namespace must be annotated with falco.gardener.cloud/enabled=true to
 	// deploy Falco in their shoot clusters
 	RestrictedUsage bool
-
-	// if set to true, project namespace must be annotated with falco.gardener.cloud/centralized-logging=true
-	// to use the Gardener manged centralized logging solution
-	RestrictedCentralizedLogging bool
 }
 
 var DefaultFalcoWebhookOptions = FalcoWebhookOptions{}
@@ -58,12 +54,10 @@ func (c *FalcoWebhookOptions) Completed() *FalcoWebhookOptions {
 // AddFlags implements Flagger.AddFlags.
 func (c *FalcoWebhookOptions) AddFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.RestrictedUsage, "restricted-usage", false, "if set to true, project namespaces must be annotated with falco.gardener.cloud/enabled=true to deploy Falco in their shoot clusters")
-	fs.BoolVar(&c.RestrictedCentralizedLogging, "restricted-centralized-logging", false, "if set to true, project namespaces must be annotated with falco.gardener.cloud/centralized-logging=true to use the Gardener manged centralized logging solution")
 }
 
 // Apply sets the values of this Config in the given config.ControllerConfiguration.
 func (c *FalcoWebhookOptions) Apply(config *FalcoWebhookOptions) {
-	config.RestrictedCentralizedLogging = c.RestrictedCentralizedLogging
 	config.RestrictedUsage = c.RestrictedUsage
 }
 
@@ -83,21 +77,19 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 	}
 
 	return &shoot{
-		client:                   mgr.GetClient(),
-		decoder:                  serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
-		restrictedUsage:          restrictedUsage,
-		restrictedCentralLogging: options.RestrictedCentralizedLogging,
-		globalDefaultKeys:        confighelper.GlobalDefaultKeyMap(globalDefaults),
+		client:            mgr.GetClient(),
+		decoder:           serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
+		restrictedUsage:   restrictedUsage,
+		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaults),
 	}
 }
 
 // shoot validates shoots
 type shoot struct {
-	client                   client.Reader
-	decoder                  runtime.Decoder
-	restrictedUsage          bool
-	restrictedCentralLogging bool
-	globalDefaultKeys        map[string]string
+	client            client.Reader
+	decoder           runtime.Decoder
+	restrictedUsage   bool
+	globalDefaultKeys map[string]string
 }
 
 // Validate implements extensionswebhook.Validator.Validate
@@ -141,20 +133,6 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 			} else if !ok {
 				return fmt.Errorf("namespace %s is not eligible for Falco extension", shoot.Namespace)
 			}
-		}
-	}
-
-	if s.restrictedCentralLogging && isCentralLoggingEnabled(falcoConf) {
-		if ok, err := s.verifyNamespaceEligibilityForCentralLogging(ctx, shoot.Namespace); err != nil {
-			return fmt.Errorf("failed to check namespace eligibility for central logging: %w", err)
-		} else if !ok {
-			return fmt.Errorf(
-				"namespace %s is not eligible for centralized logging. Set destination to %s, %s or %s",
-				shoot.Namespace,
-				constants.FalcoEventDestinationStdout,
-				constants.FalcoEventDestinationLogging,
-				constants.FalcoEventDestinationCustom,
-			)
 		}
 	}
 
@@ -757,10 +735,6 @@ func (s *shoot) verifyNamespaceEligibility(ctx context.Context, namespace string
 	return s.checkNamespaceAnnotation(ctx, namespace, constants.AlwaysEnabledNamespaces[:], constants.NamespaceEnableAnnotation)
 }
 
-func (s *shoot) verifyNamespaceEligibilityForCentralLogging(ctx context.Context, namespace string) (bool, error) {
-	return s.checkNamespaceAnnotation(ctx, namespace, constants.CentralLoggingAllowedNamespaces[:], constants.NamespaceCentralLoggingAnnotation)
-}
-
 // checkNamespaceAnnotation checks if a namespace is in the alwaysAllowed list or has the given annotation set to true.
 func (s *shoot) checkNamespaceAnnotation(ctx context.Context, namespace string, alwaysAllowed []string, annotation string) (bool, error) {
 	if slices.Contains(alwaysAllowed, namespace) {
@@ -782,15 +756,4 @@ func (s *shoot) checkNamespaceAnnotation(ctx context.Context, namespace string, 
 		return false, nil
 	}
 	return enabled, nil
-}
-
-func isCentralLoggingEnabled(falcoConf *service.FalcoServiceConfig) bool {
-	if len(falcoConf.Destinations) > 0 {
-		for _, dest := range falcoConf.Destinations {
-			if dest.Name == constants.FalcoEventDestinationCentral {
-				return true
-			}
-		}
-	}
-	return false
 }
