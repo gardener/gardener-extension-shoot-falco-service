@@ -29,9 +29,6 @@ type Falco struct {
 	// PriorityClass to use for Falco shoot deployment
 	PriorityClassName *string
 
-	// Central storage configuration
-	CentralStorage *CentralStorageConfig
-
 	// Cluster identity token configuration for global default destinations
 	ClusterIdentityToken *ClusterIdentityTokenConfig
 
@@ -43,7 +40,7 @@ type Falco struct {
 	CertificateRenewAfter *metav1.Duration
 
 	// Default event logger
-	// possible values are: "none", "central", "logging", "webhook"
+	// possible values are: "none", "logging", "webhook"
 	DefaultEventDestination *string
 
 	// Global default destinations applied to all shoots unless opted out
@@ -67,21 +64,6 @@ type FalcosidekickOutput struct {
 	Key string
 	// Configuration values for the output (may contain template variables)
 	Value *runtime.RawExtension
-}
-
-// Central storage configuration
-type CentralStorageConfig struct {
-	// Token lifetime
-	TokenLifetime *metav1.Duration
-
-	// Private key for token issuer
-	TokenIssuerPrivateKey string
-
-	// Ingestor URL
-	URL string
-
-	// Enabled ?
-	Enabled bool
 }
 
 // AdditionalConfig holds configuration for additional seed-level resources.

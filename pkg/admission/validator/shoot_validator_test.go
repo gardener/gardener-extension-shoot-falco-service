@@ -162,7 +162,7 @@ var (
 		},
 		"destinations": [
 		 {
-			"name": "central"
+			"name": "stdout"
 		 }
 		]
 	}`
@@ -327,7 +327,7 @@ var (
 		},
 		"destinations": [
 		 {
-			"name": "central"
+			"name": "stdout"
 		 }
 		]
 	}`
@@ -345,7 +345,7 @@ var (
 		"nonsense" : "nonsense",
 		"destinations": [
 		 {
-			"name": "central"
+			"name": "stdout"
 		 },
 		 {
 		 	"name": "custom",
@@ -367,7 +367,7 @@ var (
 		},
 		"destinations": [
 		 {
-			"name": "central"
+			"name": "stdout"
 		 },
 		 {
 		 	"name": "custom",
@@ -554,14 +554,6 @@ func init() {
 
 var _ = Describe("Test validator", Label("falcovalues"), func() {
 
-	// BeforeEach(func() {
-	// 	fakeclient := crfake.NewFakeClient(rulesConfigMap)
-	// 	tokenIssuer, err := secrets.NewTokenIssuer(tokenIssuerPrivateKey, 2)
-	// 	Expect(err).To(BeNil())
-	// 	configBuilder = NewConfigBuilder(fakeclient, tokenIssuer, extensionConfiguration, falcoProfileManager)
-	// 	logger, _ = glogger.NewZapLogger(glogger.InfoLevel, glogger.FormatJSON)
-	// })
-
 	It("extract falco config", func(ctx SpecContext) {
 		s := &shoot{}
 		conf, err := s.extractFalcoConfig(exampleShoot)
@@ -699,7 +691,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 
 		falcoConf.Destinations = []service.Destination{
 			{
-				Name: constants.FalcoEventDestinationCentral,
+				Name: constants.FalcoEventDestinationStdout,
 			},
 		}
 		err = s.verifyEventDestinations(falcoConf, genericShootWithSecret)
@@ -711,10 +703,10 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 
 		falcoConf.Destinations = []service.Destination{
 			{
-				Name: constants.FalcoEventDestinationCentral,
+				Name: constants.FalcoEventDestinationStdout,
 			},
 			{
-				Name: constants.FalcoEventDestinationCentral,
+				Name: constants.FalcoEventDestinationStdout,
 			},
 		}
 		err = s.verifyEventDestinations(falcoConf, genericShootWithSecret)
@@ -722,13 +714,14 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 
 		falcoConf.Destinations = []service.Destination{
 			{
-				Name: constants.FalcoEventDestinationCentral,
+				Name: constants.FalcoEventDestinationLogging,
 			},
 			{
 				Name: constants.FalcoEventDestinationStdout,
 			},
 			{
-				Name: constants.FalcoEventDestinationLogging,
+				Name:               constants.FalcoEventDestinationOpenSearch,
+				ResourceSecretName: stringValue("test-secret"),
 			},
 		}
 		err = s.verifyEventDestinations(falcoConf, genericShootWithSecret)
@@ -736,16 +729,17 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 
 		falcoConf.Destinations = []service.Destination{
 			{
-				Name: constants.FalcoEventDestinationCentral,
+				Name: constants.FalcoEventDestinationLogging,
 			},
 			{
 				Name: constants.FalcoEventDestinationStdout,
 			},
 			{
-				Name: constants.FalcoEventDestinationLogging,
+				Name:               constants.FalcoEventDestinationOpenSearch,
+				ResourceSecretName: stringValue("test-secret"),
 			},
 			{
-				Name:               constants.FalcoEventDestinationOpenSearch,
+				Name:               constants.FalcoEventDestinationSplunk,
 				ResourceSecretName: stringValue("test-secret"),
 			},
 		}
@@ -1079,37 +1073,6 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		err = f(falcoExtensionSplunkNoSecret)
 		Expect(err).To(Not(BeNil()), "Splunk without secret ref is not detected as illegal")
 		Expect(err.Error()).To(ContainSubstring("splunk event destination is set but no secret config is defined"), "Splunk without secret ref error message mismatch")
-	})
-
-	It("checks if central logging is enabled", func(ctx SpecContext) {
-		falcoConf := &service.FalcoServiceConfig{}
-
-		falcoConf.Destinations = []service.Destination{
-			{
-				Name: constants.FalcoEventDestinationCentral,
-			},
-		}
-		enabled := isCentralLoggingEnabled(falcoConf)
-		Expect(enabled).To(BeTrue(), "Central logging should be enabled when the destination is set to central")
-
-		falcoConf.Destinations = []service.Destination{
-			{
-				Name: constants.FalcoEventDestinationStdout,
-			},
-		}
-		enabled = isCentralLoggingEnabled(falcoConf)
-		Expect(enabled).To(BeFalse(), "Central logging should not be enabled when the destination is not central")
-
-		falcoConf.Destinations = []service.Destination{
-			{
-				Name: constants.FalcoEventDestinationStdout,
-			},
-			{
-				Name: constants.FalcoEventDestinationCentral,
-			},
-		}
-		enabled = isCentralLoggingEnabled(falcoConf)
-		Expect(enabled).To(BeTrue(), "Central logging should be enabled when one of the destinations is central")
 	})
 
 	It("check seed objects with Falco installation", func(ctx SpecContext) {
