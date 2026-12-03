@@ -300,6 +300,30 @@ string
 </tr>
 <tr>
 <td>
+<code>seedPriorityClassName</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>PriorityClass to use for Falco seed (non-Gardener-managed seed / soil) deployment.<br />Defaults to "gardener-system-900" when unset.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>gardenPriorityClassName</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>PriorityClass to use for Falco garden (runtime cluster) deployment.<br />Defaults to "gardener-system-900" when unset.</p>
+</td>
+</tr>
+<tr>
+<td>
 <code>centralStorage</code></br>
 <em>
 <a href="#centralstorageconfig">CentralStorageConfig</a>

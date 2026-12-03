@@ -29,6 +29,14 @@ type Falco struct {
 	// PriorityClass to use for Falco shoot deployment
 	PriorityClassName *string
 
+	// PriorityClass to use for Falco seed (non-Gardener-managed seed / soil) deployment.
+	// Defaults to "gardener-system-900" when unset.
+	SeedPriorityClassName *string
+
+	// PriorityClass to use for Falco garden (runtime cluster) deployment.
+	// Defaults to "gardener-system-900" when unset.
+	GardenPriorityClassName *string
+
 	// Central storage configuration
 	CentralStorage *CentralStorageConfig
 

@@ -133,6 +133,16 @@ func setConfigDefaults(config config.Configuration) {
 		config.Falco.DefaultEventDestination = &constants.DefaultEventDestination
 	}
 
+	if config.Falco.SeedPriorityClassName == nil || *config.Falco.SeedPriorityClassName == "" {
+		def := constants.DefaultSeedGardenPriorityClassName
+		config.Falco.SeedPriorityClassName = &def
+	}
+
+	if config.Falco.GardenPriorityClassName == nil || *config.Falco.GardenPriorityClassName == "" {
+		def := constants.DefaultSeedGardenPriorityClassName
+		config.Falco.GardenPriorityClassName = &def
+	}
+
 	if config.Falco.CertificateLifetime == nil {
 		config.Falco.CertificateLifetime = &metav1.Duration{
 			Duration: constants.DefaultCertificateLifetime,
@@ -287,15 +297,18 @@ func (a *actuator) Reconcile(ctx context.Context, log logr.Logger, ex *extension
 	reconcileCtx.IsGardenDeployment = isGardenDeployment(ex)
 	if reconcileCtx.IsShootDeployment {
 		reconcileCtx.FalcoNamespace = metav1.NamespaceSystem
+
+		// The logging backend (Vali / OTel Collector) only exists in a shoot's control-plane
+		// namespace and is only consumed by the shoot-only "logging" destination. Detecting it
+		// for seed/garden would probe the wrong namespace and serve no purpose.
+		loggingBackend, err := utils.DetectLoggingBackend(ctx, a.client, namespace)
+		if err != nil {
+			return fmt.Errorf("failed to detect logging backend: %w", err)
+		}
+		reconcileCtx.LoggingBackend = loggingBackend
 	} else {
 		reconcileCtx.FalcoNamespace = constants.NamespaceFalco
 	}
-
-	loggingBackend, err := utils.DetectLoggingBackend(ctx, a.client, namespace)
-	if err != nil {
-		return fmt.Errorf("failed to detect logging backend: %w", err)
-	}
-	reconcileCtx.LoggingBackend = loggingBackend
 
 	if err := a.createFalcoResources(ctx, log, reconcileCtx); err != nil {
 		return err

@@ -124,8 +124,10 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 	var priorityClassName string
 	if reconcileCtx.IsShootDeployment {
 		priorityClassName = *c.config.Falco.PriorityClassName
-	} else if reconcileCtx.IsSeedDeployment || reconcileCtx.IsGardenDeployment {
-		priorityClassName = "gardener-system-900"
+	} else if reconcileCtx.IsSeedDeployment {
+		priorityClassName = seedGardenPriorityClassName(c.config.Falco.SeedPriorityClassName)
+	} else if reconcileCtx.IsGardenDeployment {
+		priorityClassName = seedGardenPriorityClassName(c.config.Falco.GardenPriorityClassName)
 	}
 
 	for _, dest := range falcoServiceConfig.Destinations {
@@ -1216,4 +1218,14 @@ func (c *ConfigBuilder) renderGlobalDefaultDestination(name string, reconcileCtx
 		key:   gd.FalcosidekickOutput.Key,
 		value: valueMap,
 	}, nil
+}
+
+// seedGardenPriorityClassName returns the configured priority class for a seed/garden Falco
+// deployment, falling back to the default when it is unset (defaults are normally applied by
+// setConfigDefaults, but the fallback keeps callers that build a ConfigBuilder directly safe).
+func seedGardenPriorityClassName(configured *string) string {
+	if configured != nil && *configured != "" {
+		return *configured
+	}
+	return constants.DefaultSeedGardenPriorityClassName
 }

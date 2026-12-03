@@ -141,6 +141,16 @@ func (in *Falco) DeepCopyInto(out *Falco) {
 		*out = new(string)
 		**out = **in
 	}
+	if in.SeedPriorityClassName != nil {
+		in, out := &in.SeedPriorityClassName, &out.SeedPriorityClassName
+		*out = new(string)
+		**out = **in
+	}
+	if in.GardenPriorityClassName != nil {
+		in, out := &in.GardenPriorityClassName, &out.GardenPriorityClassName
+		*out = new(string)
+		**out = **in
+	}
 	if in.CentralStorage != nil {
 		in, out := &in.CentralStorage, &out.CentralStorage
 		*out = new(CentralStorageConfig)

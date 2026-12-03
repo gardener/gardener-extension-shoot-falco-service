@@ -79,6 +79,10 @@ const (
 
 	DefaultTokenLifetime = time.Hour * 24 * 21
 
+	// DefaultSeedGardenPriorityClassName is the priority class used for Falco on seed/garden
+	// (runtime) clusters when no explicit priority class is configured.
+	DefaultSeedGardenPriorityClassName = "gardener-system-900"
+
 	DefaultClusterIdentityTokenLifetime = time.Hour * 24 * 21
 
 	FalcoRules           = "falco_rules.yaml"

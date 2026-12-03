@@ -44,6 +44,14 @@ falco:
   # PriorityClass to use for Falco shoot deployment
   priorityClassName: ""
 
+  # PriorityClass to use for Falco seed (non-Gardener-managed seed / soil) deployment.
+  # Empty -> defaults to "gardener-system-900".
+  seedPriorityClassName: ""
+
+  # PriorityClass to use for Falco garden (runtime cluster) deployment.
+  # Empty -> defaults to "gardener-system-900".
+  gardenPriorityClassName: ""
+
   # Lifetime of the CA certificates
   certificateLifetime: "8760h"
 
