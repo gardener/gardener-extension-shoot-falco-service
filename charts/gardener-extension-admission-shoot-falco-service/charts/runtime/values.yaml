@@ -1,10 +1,6 @@
 # restrict Falco extension usage to enabled namespaces only
 restrictedUsage: false
 
-# restrict Falco centralized logging to enabled namespaces only
-# enable if NO centralized storage is deployed
-restrictedCentralizedLogging: true
-
 image:
   repository: europe-docker.pkg.dev/gardener-project/public/gardener/extensions/admission-shoot-falco-service
   pullPolicy: IfNotPresent

@@ -58,19 +58,6 @@ falco:
   # Renew CA certificates after this duration
   certificateRenewAfter: "8000h"
 
-  centralStorage:
-    # Enable centralized storage
-    enabled: false
-
-    # Centralized storage URL
-    url: ""
-
-    # Token lifetime
-    tokenLifetime: "168h"
-
-    # Private key for token issuer
-    tokenIssuerPrivateKey: ""
-
   # Cluster identity token configuration for global default destinations.
   # When configured, enables the <<.ClusterIdentityToken>> template variable
   # which is replaced with a per-shoot JWT at reconcile time.
