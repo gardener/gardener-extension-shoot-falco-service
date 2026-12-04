@@ -26,6 +26,21 @@ import (
 )
 
 var (
+	// testPM is used by tests that need a FalcoProfileManager with known versions.
+	// Versions mirror the ones previously set in the removed init() function.
+	testPM = profile.GetDummyFalcoProfileManager(
+		&map[string]profile.FalcoVersion{
+			"1.2.3": {Version: "1.2.3", Classification: "supported"},
+			"3.2.1": {Version: "3.2.1", Classification: "deprecated"},
+			"9.9.9": {Version: "9.9.9", Classification: "deprecated", ExpirationDate: &time.Time{}},
+		},
+		&map[string]profile.Image{},
+		&map[string]profile.Version{},
+		&map[string]profile.Image{},
+		&map[string]profile.Version{},
+		&map[string]profile.Image{},
+	)
+
 	exampleShoot = &core.Shoot{
 		Spec: core.ShootSpec{
 			Extensions: []core.Extension{},
@@ -533,25 +548,6 @@ var (
 	}`
 )
 
-func init() {
-	supportedVersion := "1.2.3"
-	depreatedVersion := "3.2.1"
-	expiredVersion := "9.9.9"
-	supportedV := profile.FalcoVersion{Version: supportedVersion, Classification: "supported"}
-	depreatedV := profile.FalcoVersion{Version: depreatedVersion, Classification: "deprecated"}
-	expiredV := profile.FalcoVersion{Version: expiredVersion, Classification: "deprecated", ExpirationDate: &time.Time{}}
-	falcoVersions := map[string]profile.FalcoVersion{supportedVersion: supportedV, depreatedVersion: depreatedV, expiredVersion: expiredV}
-
-	profile.GetDummyFalcoProfileManager(
-		&falcoVersions,
-		&map[string]profile.Image{},
-		&map[string]profile.Version{},
-		&map[string]profile.Image{},
-		&map[string]profile.Version{},
-		&map[string]profile.Image{},
-	)
-}
-
 var _ = Describe("Test validator", Label("falcovalues"), func() {
 
 	// BeforeEach(func() {
@@ -628,7 +624,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		expiredV := profile.FalcoVersion{Version: expiredVersion, Classification: "deprecated", ExpirationDate: &time.Time{}}
 		falcoVersions := map[string]profile.FalcoVersion{supportedVersion: supportedV, depreatedVersion: depreatedV, expiredVersion: expiredV}
 
-		profile.GetDummyFalcoProfileManager(
+		pm := profile.GetDummyFalcoProfileManager(
 			&falcoVersions,
 			&map[string]profile.Image{},
 			&map[string]profile.Version{},
@@ -638,11 +634,11 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		)
 
 		conf := &service.FalcoServiceConfig{}
-		err = verifyFalcoVersion(conf, nil)
+		err = verifyFalcoVersion(pm, conf, nil)
 		Expect(err).NotTo(BeNil(), "FalcoVersion is nil but not detected as such")
 
 		conf.FalcoVersion = &supportedVersion
-		err = verifyFalcoVersion(conf, nil)
+		err = verifyFalcoVersion(pm, conf, nil)
 		Expect(err).To(BeNil(), "FalcoVersion was supported but detected as invalid")
 
 		err = verifyFalcoVersionInVersions(conf, &falcoVersions)
@@ -664,12 +660,12 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		oldConf := &service.FalcoServiceConfig{}
 		conf.FalcoVersion = &expiredVersion
 		oldConf.FalcoVersion = &expiredVersion
-		err = verifyFalcoVersion(conf, oldConf)
+		err = verifyFalcoVersion(pm, conf, oldConf)
 		Expect(err).To(BeNil(), "FalcoVersion was expired but stayed the same between old and new config")
 
 		conf.FalcoVersion = &expiredVersion
 		oldConf.FalcoVersion = &supportedVersion
-		err = verifyFalcoVersion(conf, oldConf)
+		err = verifyFalcoVersion(pm, conf, oldConf)
 		Expect(err).NotTo(BeNil(), "FalcoVersion was suppored but changed to expired between old and new config")
 	})
 
@@ -988,7 +984,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		s := NewShootValidator(mgr)
+		s := NewShootValidator(mgr, testPM)
 
 		f := func(extensionSpec string) error {
 			providerConfig := genericShootWithSecret.Spec.Extensions[0].ProviderConfig
@@ -1028,7 +1024,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		s := NewShootValidator(mgr)
+		s := NewShootValidator(mgr, testPM)
 
 		f := func(extensionSpec string) error {
 			providerConfig := genericShoot.Spec.Extensions[0].ProviderConfig
@@ -1118,7 +1114,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		s := NewShootValidator(mgr)
+		s := NewShootValidator(mgr, testPM)
 
 		f := func(extensionSpec string) error {
 			providerConfig := genericSeed.Spec.Extensions[0].ProviderConfig

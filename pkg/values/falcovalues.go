@@ -1010,7 +1010,7 @@ func (c *ConfigBuilder) loadRuleConfig(ctx context.Context, log logr.Logger, nam
 }
 
 func (c *ConfigBuilder) getFalcoRulesFile(rulesFile string, falcoVersion string) (string, error) {
-	falcoVersions := profile.FalcoProfileManagerInstance.GetFalcoVersions()
+	falcoVersions := c.profile.GetFalcoVersions()
 	rules := versions.Rules
 	rulesVersion := ""
 	for _, fv := range *falcoVersions {

@@ -30,6 +30,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/apis/config"
+	profileinstall "github.com/gardener/gardener-extension-shoot-falco-service/pkg/apis/profile/install"
 	serviceinstall "github.com/gardener/gardener-extension-shoot-falco-service/pkg/apis/service/install"
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/cmd"
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/constants"
@@ -147,9 +148,16 @@ func NewControllerManagerCommand(ctx context.Context) *cobra.Command {
 			falcoConfig := falcoCtrlOpts.Completed()
 			falcoConfig.Apply(&lifecycle.DefaultAddOptions.ServiceConfig)
 
-			profile.NewFalcoProfileManager(dynamicGardenCluster)
+			if err := profileinstall.AddToScheme(kubernetes.GardenScheme); err != nil {
+				return fmt.Errorf("could not add FalcoProfile to garden scheme: %w", err)
+			}
 
-			if err := lifecycle.AddToManager(ctx, mgr); err != nil {
+			falcoProfileManager := profile.NewFalcoProfileManager()
+			if err := profile.AddToManager(mgr, gardenCluster, falcoProfileManager, false); err != nil {
+				return fmt.Errorf("failed to add FalcoProfile controller: %w", err)
+			}
+
+			if err := lifecycle.AddToManager(ctx, mgr, falcoProfileManager); err != nil {
 				return fmt.Errorf("could not add falco extension controller to manager: %w", err)
 			}
 
