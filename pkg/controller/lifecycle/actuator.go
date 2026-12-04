@@ -48,7 +48,7 @@ import (
 )
 
 // NewActuator returns an actuator responsible for Extension resources.
-func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Actuator, error) {
+func NewActuator(mgr manager.Manager, config config.Configuration, falcoProfileManager *profile.FalcoProfileManager) (extension.Actuator, error) {
 	setConfigDefaults(config)
 	var tokenIssuer *secrets.TokenIssuer = nil
 	if config.Falco.CentralStorage != nil && config.Falco.CentralStorage.Enabled {
@@ -80,7 +80,7 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		}
 	}
 
-	configBuilder := values.NewConfigBuilder(mgr.GetClient(), tokenIssuer, clusterIdentityTokenIssuer, &config, profile.FalcoProfileManagerInstance)
+	configBuilder := values.NewConfigBuilder(mgr.GetClient(), tokenIssuer, clusterIdentityTokenIssuer, &config, falcoProfileManager)
 
 	gardenRESTConfig, err := kubernetes.RESTConfigFromKubeconfigFile(os.Getenv("GARDEN_KUBECONFIG"), kubernetes.AuthTokenFile)
 	if err != nil {
@@ -107,7 +107,7 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		serviceConfig:          config,
 		configBuilder:          configBuilder,
 		tokenIssuer:            tokenIssuer,
-		falcoProfileManger:     profile.FalcoProfileManagerInstance,
+		falcoProfileManger:     falcoProfileManager,
 		gardenClient:           dynamicGardenCluster,
 		localClusterK8sVersion: localClusterK8sVersion,
 		seed:                   seed,

@@ -68,11 +68,11 @@ func (c *FalcoWebhookOptions) Apply(config *FalcoWebhookOptions) {
 }
 
 // NewShootValidator returns a new instance of a shoot validator.
-func NewShootValidator(mgr manager.Manager) extensionswebhook.Validator {
-	return NewShootValidatorWithOption(mgr, &DefaultFalcoWebhookOptions, nil)
+func NewShootValidator(mgr manager.Manager, profileManager *profile.FalcoProfileManager) extensionswebhook.Validator {
+	return NewShootValidatorWithOption(mgr, profileManager, &DefaultFalcoWebhookOptions, nil)
 }
 
-func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptions, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Validator {
+func NewShootValidatorWithOption(mgr manager.Manager, profileManager *profile.FalcoProfileManager, options *FalcoWebhookOptions, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Validator {
 
 	restrictedUsage := options.RestrictedUsage
 	// environment overwrites command line option
@@ -85,6 +85,7 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 	return &shoot{
 		client:                   mgr.GetClient(),
 		decoder:                  serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
+		profileManager:           profileManager,
 		restrictedUsage:          restrictedUsage,
 		restrictedCentralLogging: options.RestrictedCentralizedLogging,
 		globalDefaultKeys:        confighelper.GlobalDefaultKeyMap(globalDefaults),
@@ -95,6 +96,7 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 type shoot struct {
 	client                   client.Reader
 	decoder                  runtime.Decoder
+	profileManager           *profile.FalcoProfileManager
 	restrictedUsage          bool
 	restrictedCentralLogging bool
 	globalDefaultKeys        map[string]string
@@ -160,7 +162,7 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 
 	allErrs := []error{}
 
-	if err := verifyFalcoVersion(falcoConf, oldFalcoConf); err != nil {
+	if err := verifyFalcoVersion(s.profileManager, falcoConf, oldFalcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -191,7 +193,7 @@ func (s *shoot) validateSeed(_ context.Context, seed *core.Seed) error {
 
 	allErrs := []error{}
 
-	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+	if err := verifyFalcoVersion(s.profileManager, falcoConf, falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -465,12 +467,12 @@ func verifySplunkDestination(splunkDest service.Destination, resources []core.Na
 	return nil
 }
 
-func verifyFalcoVersion(falcoConf *service.FalcoServiceConfig, oldFalcoConf *service.FalcoServiceConfig) error {
+func verifyFalcoVersion(profileManager *profile.FalcoProfileManager, falcoConf *service.FalcoServiceConfig, oldFalcoConf *service.FalcoServiceConfig) error {
 	if oldFalcoConf != nil && oldFalcoConf.FalcoVersion != nil && falcoConf.FalcoVersion != nil && *oldFalcoConf.FalcoVersion == *falcoConf.FalcoVersion { // no version change
 		return nil
 	}
 
-	versions := profile.FalcoProfileManagerInstance.GetFalcoVersions()
+	versions := profileManager.GetFalcoVersions()
 	if err := verifyFalcoVersionInVersions(falcoConf, versions); err != nil {
 		return err
 	}

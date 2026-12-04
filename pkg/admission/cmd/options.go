@@ -17,10 +17,10 @@ import (
 func GardenWebhookSwitchOptions() *webhookcmd.SwitchOptions {
 	return webhookcmd.NewSwitchOptions(
 		webhookcmd.Switch(validator.ValidatorName, func(mgr manager.Manager) (*extensionswebhook.Webhook, error) {
-			return validator.New(mgr, nil)
+			return validator.New(mgr, nil, nil)
 		}),
 		webhookcmd.Switch(mutator.MutatorName, func(mgr manager.Manager) (*extensionswebhook.Webhook, error) {
-			return mutator.New(mgr, nil)
+			return mutator.New(mgr, nil, nil)
 		}),
 	)
 }

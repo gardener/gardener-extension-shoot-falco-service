@@ -12,6 +12,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/manager"
 
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/apis/config"
+	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/profile"
 )
 
 const (
@@ -22,13 +23,13 @@ const (
 var logger = log.Log.WithName("shoot-falco-service-validator-webhook")
 
 // New creates a new webhook that mutates Shoot resources.
-func New(mgr manager.Manager, globalDefaults []config.GlobalDefaultDestination) (*extensionswebhook.Webhook, error) {
+func New(mgr manager.Manager, profileManager *profile.FalcoProfileManager, globalDefaults []config.GlobalDefaultDestination) (*extensionswebhook.Webhook, error) {
 	logger.Info("Setting up webhook", "name", MutatorName)
 	return extensionswebhook.New(mgr, extensionswebhook.Args{
 		Name: MutatorName,
 		Path: MutatorPath,
 		Mutators: map[extensionswebhook.Mutator][]extensionswebhook.Type{
-			NewShootMutator(mgr, globalDefaults): {
+			NewShootMutator(mgr, profileManager, globalDefaults): {
 				{Obj: &gardencorev1beta1.Shoot{}},
 				{Obj: &gardencorev1beta1.Seed{}}},
 		},
