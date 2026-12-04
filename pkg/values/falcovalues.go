@@ -125,7 +125,9 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 	if reconcileCtx.IsShootDeployment {
 		priorityClassName = *c.config.Falco.PriorityClassName
 	} else if reconcileCtx.IsSeedDeployment {
-		priorityClassName = "gardener-system-900"
+		priorityClassName = seedGardenPriorityClassName(c.config.Falco.SeedPriorityClassName)
+	} else if reconcileCtx.IsGardenDeployment {
+		priorityClassName = seedGardenPriorityClassName(c.config.Falco.GardenPriorityClassName)
 	}
 
 	for _, dest := range falcoServiceConfig.Destinations {
@@ -426,6 +428,9 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 		reconcileCtx.FalcosidekickEnabled = true
 	}
 
+	// The gardener-falcosidekick ServiceAccount and sa-token volume are only
+	// needed for the token-requestor pattern used to access vali/OTLP.
+	createFalcosidekickServiceAccount := c.hasOutputKey(falcoOutputConfigs, "loki") || c.hasOutputKey(falcoOutputConfigs, "otlp")
 	falcoChartValues := map[string]any{
 		"clusterId":         *reconcileCtx.ClusterIdentity,
 		"priorityClassName": priorityClassName,
@@ -469,7 +474,7 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 				"mtls":        true,
 				"client_cert": "/etc/falco/certs/client.crt",
 				"client_key":  "/etc/falco/certs/client.key",
-				"url":         fmt.Sprintf("https://falcosidekick.%s.svc.cluster.local:%d", metav1.NamespaceSystem, 2801),
+				"url":         fmt.Sprintf("https://falcosidekick.%s.svc.cluster.local:%d", reconcileCtx.FalcoNamespace, 2801),
 			},
 			"json_output":                  true,
 			"json_include_output_property": true,
@@ -488,8 +493,9 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 		},
 		"gardenerExtensionShootFalcoService": map[string]any{
 			"output": map[string]any{
-				"valiEnabled": c.hasOutputKey(falcoOutputConfigs, "loki"),
-				"otlpEnabled": c.hasOutputKey(falcoOutputConfigs, "otlp"),
+				"valiEnabled":                       c.hasOutputKey(falcoOutputConfigs, "loki"),
+				"otlpEnabled":                       c.hasOutputKey(falcoOutputConfigs, "otlp"),
+				"createFalcosidekickServiceAccount": createFalcosidekickServiceAccount,
 			},
 		},
 	}
@@ -682,7 +688,7 @@ func (c *ConfigBuilder) enableContainerPlugin(falcoChartValues map[string]interf
 }
 
 func (c *ConfigBuilder) generateStandardRules(falcoChartValues map[string]interface{}, falcoServiceConfig *apisservice.FalcoServiceConfig, falcoVersion *string) error {
-	if falcoServiceConfig.Rules.StandardRules != nil {
+	if falcoServiceConfig.Rules != nil && falcoServiceConfig.Rules.StandardRules != nil {
 		for _, rule := range falcoServiceConfig.Rules.StandardRules {
 			switch rule {
 			case constants.ConfigFalcoRules:
@@ -721,7 +727,7 @@ func (c *ConfigBuilder) generateCustomRules(ctx context.Context, log logr.Logger
 
 func (c *ConfigBuilder) referenceShootCustomRules(falcoChartValues map[string]interface{}, falcoServiceConfig *apisservice.FalcoServiceConfig) error {
 
-	if len(falcoServiceConfig.Rules.CustomRules) == 0 {
+	if falcoServiceConfig.Rules == nil || len(falcoServiceConfig.Rules.CustomRules) == 0 {
 		return nil
 	}
 	shoot_custom_rules := []map[string]string{}
@@ -829,7 +835,7 @@ func (c *ConfigBuilder) getFalcoCertificates(ctx context.Context, log logr.Logge
 		if err != nil {
 			return nil, nil, fmt.Errorf("cannot generate Falco CAs: %w", err)
 		}
-		certs, err = secrets.GenerateKeysAndCerts(cas, metav1.NamespaceSystem, c.config.Falco.CertificateLifetime.Duration)
+		certs, err = secrets.GenerateKeysAndCerts(cas, reconcileCtx.FalcoNamespace, c.config.Falco.CertificateLifetime.Duration)
 		if err != nil {
 			return nil, nil, fmt.Errorf("cannot generate Falco certificates: %w", err)
 		}
@@ -847,9 +853,9 @@ func (c *ConfigBuilder) getFalcoCertificates(ctx context.Context, log logr.Logge
 				return nil, nil, fmt.Errorf("cannot generate Falco CAs: %w", err)
 			}
 		}
-		if renewed || secrets.CertsNeedRenewal(certs, c.config.Falco.CertificateRenewAfter.Duration) || secrets.CertsNeedRegeneration(certs, metav1.NamespaceSystem) {
+		if renewed || secrets.CertsNeedRenewal(certs, c.config.Falco.CertificateRenewAfter.Duration) || secrets.CertsNeedRegeneration(certs, reconcileCtx.FalcoNamespace) {
 			renewed = true
-			certs, err = secrets.GenerateKeysAndCerts(cas, metav1.NamespaceSystem, c.config.Falco.CertificateLifetime.Duration)
+			certs, err = secrets.GenerateKeysAndCerts(cas, reconcileCtx.FalcoNamespace, c.config.Falco.CertificateLifetime.Duration)
 			if err != nil {
 				return nil, nil, fmt.Errorf("cannot generate Falco certificates: %w", err)
 			}
@@ -1212,4 +1218,14 @@ func (c *ConfigBuilder) renderGlobalDefaultDestination(name string, reconcileCtx
 		key:   gd.FalcosidekickOutput.Key,
 		value: valueMap,
 	}, nil
+}
+
+// seedGardenPriorityClassName returns the configured priority class for a seed/garden Falco
+// deployment, falling back to the default when it is unset (defaults are normally applied by
+// setConfigDefaults, but the fallback keeps callers that build a ConfigBuilder directly safe).
+func seedGardenPriorityClassName(configured *string) string {
+	if configured != nil && *configured != "" {
+		return *configured
+	}
+	return constants.DefaultSeedGardenPriorityClassName
 }

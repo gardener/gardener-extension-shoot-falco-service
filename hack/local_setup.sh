@@ -38,20 +38,22 @@ repo_root="$(readlink -f "$(dirname "${0}")/..")"
 gardener_dir="${repo_root}/../gardener"
 
 cd "${gardener_dir}"
-
-echo ">>>>>>>>>>>>>>>>>>>> kind-up"
-make kind-up
-echo "<<<<<<<<<<<<<<<<<<<< kind-up done"
-
-export KUBECONFIG="${gardener_dir}/dev-setup/kubeconfigs/runtime/kubeconfig"
+echo ">>>>>>>>>>>>>>>>>>>> kind-single-node-up"
+make kind-single-node-up
+export KUBECONFIG=$gardener_dir/dev-setup/gardenlet/components/kubeconfigs/seed-local/kubeconfig
+echo "<<<<<<<<<<<<<<<<<<<< kind-single-node-up done"
 
 echo ">>>>>>>>>>>>>>>>>>>> gardener-up"
 make gardener-up
 echo "<<<<<<<<<<<<<<<<<<<< gardener-up done"
 
+export KUBECONFIG=$repo_root/../gardener/dev-setup/kubeconfigs/virtual-garden/kubeconfig
+
 # Switch to virtual garden to apply Falco CRDs and profile
 export KUBECONFIG="${gardener_dir}/dev-setup/kubeconfigs/virtual-garden/kubeconfig"
 
+# CRD/profile paths and generate-operator-extension-resource.sh are relative to
+# the extension repo root; the script cd'd into ${gardener_dir} earlier.
 cd "${repo_root}"
 
 kubectl apply -f crds/clusterrole-falcoprofiles.yaml
@@ -59,8 +61,11 @@ kubectl apply -f crds/clusterrolebinding-falcoprofiles.yaml
 kubectl apply -f crds/crd-falco-profile.yaml
 kubectl apply -f falco/falco-profile.yaml
 
-# Switch to runtime cluster for extension-up (skaffold needs to push to in-cluster registry)
-export KUBECONFIG="${gardener_dir}/dev-setup/kubeconfigs/runtime/kubeconfig"
+export KUBECONFIG=$gardener_dir/dev-setup/gardenlet/components/kubeconfigs/seed-local/kubeconfig
+
+echo ">>>>>>>>>>>>>>>>>>>> generate-operator-extension-resource"
+hack/local-setup/generate-operator-extension-resource.sh
+echo "<<<<<<<<<<<<<<<<<<<< generate-operator-extension-resource done"
 
 echo ">>>>>>>>>>>>>>>>>>>> extension-up"
 make extension-up

@@ -96,7 +96,7 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		}
 	})
 
-	It("renders a DaemonSet for each worker pool plus a default", func() {
+	It("renders a DaemonSet for each worker pool and no catch-all DaemonSet", func() {
 		shared, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), workers, cloudProfile, falcoConfig)
 		Expect(err).NotTo(HaveOccurred())
 		all := combineManifests(shared, pools)
@@ -104,7 +104,9 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		Expect(all).To(ContainSubstring("falco-wp-pool-b"))
 		Expect(all).NotTo(ContainSubstring("falco-pool-a"))
 		Expect(all).NotTo(ContainSubstring("falco-pool-b"))
-		Expect(all).To(ContainSubstring("falco-default"))
+		// The catch-all falco-default DaemonSet has been removed: on Gardener shoots every node
+		// belongs to a pool and is covered by its per-pool DaemonSet.
+		Expect(all).NotTo(ContainSubstring("falco-default"))
 	})
 
 	It("returns one PoolManifest per worker pool", func() {
@@ -123,10 +125,14 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		}
 	})
 
-	It("shared manifest contains falco-default DaemonSet", func() {
+	It("shared manifest contains shared resources but no DaemonSet", func() {
 		shared, _, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), workers, cloudProfile, falcoConfig)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(shared)).To(ContainSubstring("falco-default"))
+		// Shared resources (falcosidekick etc.) must be present...
+		Expect(string(shared)).To(ContainSubstring("falcosidekick"))
+		// ...but the shared render must not emit any Falco DaemonSet.
+		Expect(string(shared)).NotTo(ContainSubstring("kind: DaemonSet"))
+		Expect(string(shared)).NotTo(ContainSubstring("falco-default"))
 	})
 
 	It("manifest contains expected CPU request values for both pools", func() {
@@ -144,12 +150,6 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		Expect(combineManifests(shared, pools)).To(ContainSubstring("pool-a"))
 	})
 
-	It("manifest contains DoesNotExist affinity for the default DaemonSet", func() {
-		shared, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), workers, cloudProfile, falcoConfig)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(combineManifests(shared, pools)).To(ContainSubstring("DoesNotExist"))
-	})
-
 	It("pool with unknown machine type skips resource injection without error", func() {
 		workers := []gardenerv1beta1.Worker{
 			{Name: "unknown-pool", Machine: gardenerv1beta1.Machine{Type: "unknown-type"}},
@@ -158,10 +158,11 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("works with empty worker list (only shared/default DaemonSet)", func() {
+	It("works with empty worker list (shared resources only, no DaemonSet)", func() {
 		shared, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), nil, cloudProfile, falcoConfig)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(shared)).To(ContainSubstring("falco-default"))
+		Expect(string(shared)).To(ContainSubstring("falcosidekick"))
+		Expect(string(shared)).NotTo(ContainSubstring("kind: DaemonSet"))
 		Expect(pools).To(BeEmpty())
 	})
 
@@ -170,7 +171,7 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		Expect(err).NotTo(HaveOccurred())
 		all := combineManifests(shared, pools)
 		Expect(all).To(ContainSubstring("falco-wp-pool-a"))
-		Expect(all).To(ContainSubstring("falco-default"))
+		Expect(all).NotTo(ContainSubstring("falco-default"))
 	})
 
 	It("per-pool override takes precedence over default resources", func() {
@@ -223,16 +224,11 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		shared, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), defaultWorkers, cloudProfile, falcoConfig)
 		Expect(err).NotTo(HaveOccurred())
 		all := combineManifests(shared, pools)
-		// Per-pool DaemonSet must use the wp- prefix to avoid colliding with falco-default.
+		// A pool literally named "default" must render as falco-wp-default (wp- prefix).
 		Expect(all).To(ContainSubstring("falco-wp-default"))
-		// The shared fallback DaemonSet for unlabeled nodes must still be falco-default.
-		Expect(string(shared)).To(ContainSubstring("falco-default"))
-		// Confirm no bare "falco-default" was emitted from the per-pool render path.
-		poolAll := ""
-		for _, pm := range pools {
-			poolAll += string(pm.Manifest)
-		}
-		Expect(poolAll).NotTo(ContainSubstring(`name: falco-default`))
+		// There is no catch-all falco-default DaemonSet anymore, and the shared render emits none.
+		Expect(string(shared)).NotTo(ContainSubstring("kind: DaemonSet"))
+		Expect(all).NotTo(ContainSubstring(`name: falco-default`))
 	})
 })
 
@@ -415,10 +411,12 @@ var _ = Describe("engine config helpers", func() {
 			_ = pools
 		})
 
-		It("per-pool override does not contaminate falco-default (shallow-clone regression)", func() {
+		It("per-pool override does not contaminate other pools (shallow-clone regression)", func() {
 			// This test guards against the bug where ApplyEngineConfig mutated the nested
-			// falco/engine/modern_ebpf map in-place; since maps.Clone is shallow, baseValues
-			// shared the same pointer and the last pool's override bled into falco-default.
+			// falco/engine/modern_ebpf map in-place; since maps.Clone is shallow, pool value
+			// maps shared the same pointer and the last pool's override bled into the others.
+			// (The shared render no longer emits a Falco DaemonSet/ConfigMap, so the check is
+			// now between the per-pool manifests.)
 			workers2 := []gardenerv1beta1.Worker{
 				{Name: "pool-a", Machine: gardenerv1beta1.Machine{Type: "m5.large"}},
 				{Name: "pool-b", Machine: gardenerv1beta1.Machine{Type: "m5.large"}},
@@ -430,18 +428,23 @@ var _ = Describe("engine config helpers", func() {
 					BufSizePreset:     ptr.To(6),
 				},
 				WorkerPoolEngineConfig: map[string]*apisservice.FalcoEngineConfig{
-					// pool-b overrides cpusForEachBuffer to 16; falco-default must still see 4
+					// pool-b overrides cpusForEachBuffer to 16; pool-a must still see 4
 					"pool-b": {CpusForEachBuffer: ptr.To(16)},
 				},
 			}
-			shared, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), workers2, cloudProfile2, fc)
+			_, pools, err := adaptiveresources.RenderPerPoolDaemonSets(testRenderer, minimalBaseValues(), workers2, cloudProfile2, fc)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(pools).To(HaveLen(2))
 
-			sharedStr := string(shared)
-			// falco-default must use the global value (4), not pool-b's override (16)
-			Expect(sharedStr).To(ContainSubstring("cpus_for_each_buffer: 4"))
-			Expect(sharedStr).NotTo(ContainSubstring("cpus_for_each_buffer: 16"))
+			poolManifest := map[string]string{}
+			for _, pm := range pools {
+				poolManifest[pm.PoolName] = string(pm.Manifest)
+			}
+			// pool-a uses the global value (4), not pool-b's override (16)
+			Expect(poolManifest["pool-a"]).To(ContainSubstring("cpus_for_each_buffer: 4"))
+			Expect(poolManifest["pool-a"]).NotTo(ContainSubstring("cpus_for_each_buffer: 16"))
+			// pool-b uses its own override (16)
+			Expect(poolManifest["pool-b"]).To(ContainSubstring("cpus_for_each_buffer: 16"))
 		})
 	})
 })

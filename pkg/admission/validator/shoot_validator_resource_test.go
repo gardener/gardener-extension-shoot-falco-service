@@ -546,3 +546,75 @@ func contains(s, substr string) bool {
 func stringPtr(s string) *string {
 	return &s
 }
+
+func TestVerifySeedGardenFalcoConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		config      *service.FalcoServiceConfig
+		expectError bool
+	}{
+		{
+			name:        "nil config",
+			config:      &service.FalcoServiceConfig{},
+			expectError: false,
+		},
+		{
+			name: "plain-quantity resources and global engine config are allowed",
+			config: &service.FalcoServiceConfig{
+				FalcoConfig: &service.FalcoConfig{
+					Resources: &service.FalcoResources{
+						Requests: &service.ResourceValues{Cpu: ptr.To("200m"), Memory: ptr.To("256Mi")},
+						Limits:   &service.ResourceValues{Cpu: ptr.To("500m"), Memory: ptr.To("512Mi")},
+					},
+					EngineConfig: &service.FalcoEngineConfig{CpusForEachBuffer: ptr.To(4), BufSizePreset: ptr.To(6)},
+				},
+			},
+			expectError: false,
+		},
+		{
+			name: "resource formula expression is rejected",
+			config: &service.FalcoServiceConfig{
+				FalcoConfig: &service.FalcoConfig{
+					Resources: &service.FalcoResources{
+						Requests: &service.ResourceValues{Cpu: ptr.To("NodeCPU < 2 ? 200.0 : 400.0")},
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "workerPoolResources is rejected",
+			config: &service.FalcoServiceConfig{
+				FalcoConfig: &service.FalcoConfig{
+					WorkerPoolResources: map[string]*service.FalcoResources{
+						"pool-a": {Requests: &service.ResourceValues{Cpu: ptr.To("200m")}},
+					},
+				},
+			},
+			expectError: true,
+		},
+		{
+			name: "workerPoolEngineConfig is rejected",
+			config: &service.FalcoServiceConfig{
+				FalcoConfig: &service.FalcoConfig{
+					WorkerPoolEngineConfig: map[string]*service.FalcoEngineConfig{
+						"pool-a": {CpusForEachBuffer: ptr.To(8)},
+					},
+				},
+			},
+			expectError: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := verifySeedGardenFalcoConfig(tt.config)
+			if tt.expectError && err == nil {
+				t.Errorf("expected error, got nil")
+			}
+			if !tt.expectError && err != nil {
+				t.Errorf("expected no error, got %v", err)
+			}
+		})
+	}
+}

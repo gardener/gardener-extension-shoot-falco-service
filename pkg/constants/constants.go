@@ -37,11 +37,19 @@ const (
 	// can be listed and cleaned up when pools are removed.
 	PoolManagedResourceLabel = "falco.gardener.cloud/pool-managed-resource"
 
+	// GardenRefResourceLabel marks the ref-<name> Secrets/ConfigMaps that the extension
+	// projects into its own namespace for garden-class deployments. It lets the extension
+	// prune its own projected copies without ever touching resources it does not own.
+	GardenRefResourceLabel = "falco.gardener.cloud/garden-ref-resource"
+
 	// Name of the Falco certificate secret file in shoot namespace
 	FalcoCertificatesSecretName = GardenerExtensionServiceName + "-certificates"
 
 	// NamespaceKubeSystem kube-system namespace
 	NamespaceKubeSystem = "kube-system"
+
+	// NamespaceFalco is the namespace used for Falco deployments on seed and garden clusters
+	NamespaceFalco = "falco"
 
 	// FalcoChartname is the name of the Falco Helm chart to be deployed in shoot clusters
 	FalcoChartname = "falco"
@@ -71,6 +79,10 @@ const (
 
 	DefaultTokenLifetime = time.Hour * 24 * 21
 
+	// DefaultSeedGardenPriorityClassName is the priority class used for Falco on seed/garden
+	// (runtime) clusters when no explicit priority class is configured.
+	DefaultSeedGardenPriorityClassName = "gardener-system-900"
+
 	DefaultClusterIdentityTokenLifetime = time.Hour * 24 * 21
 
 	FalcoRules           = "falco_rules.yaml"
@@ -97,6 +109,7 @@ var (
 	CentralLoggingAllowedNamespaces = []string{"garden"}
 	AllowedDestinations             = []string{FalcoEventDestinationCentral, FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
 	AllowedDestinationsSeed         = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsGarden       = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
 
 	// Default Event logger if not specified in controller configuration
 	// (apis.Falco.DefaultEventDestination)
