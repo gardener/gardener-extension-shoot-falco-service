@@ -20,7 +20,6 @@ import (
 	gardenerhealthz "github.com/gardener/gardener/pkg/healthz"
 	"github.com/spf13/cobra"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	componentbaseconfig "k8s.io/component-base/config/v1alpha1"
@@ -51,6 +50,9 @@ var log = runtimelog.Log.WithName("gardener-extension-admission-shoot-falco-serv
 // NewAdmissionCommand creates a new command for running an admission webhook.
 func NewAdmissionCommand(ctx context.Context) *cobra.Command {
 	var globalDefaults []config.GlobalDefaultDestination
+	// falcoProfileManager is created once the manager exists (inside RunE) and captured by the
+	// webhook factory closures below, which only run later at AddToManager time.
+	var falcoProfileManager *profile.FalcoProfileManager
 
 	var (
 		restOpts = &controllercmd.RESTOptions{}
@@ -71,10 +73,10 @@ func NewAdmissionCommand(ctx context.Context) *cobra.Command {
 
 		webhookSwitches = webhookcmd.NewSwitchOptions(
 			webhookcmd.Switch(validator.ValidatorName, func(mgr manager.Manager) (*extensionswebhook.Webhook, error) {
-				return validator.New(mgr, globalDefaults)
+				return validator.New(mgr, falcoProfileManager, globalDefaults)
 			}),
 			webhookcmd.Switch(mutator.MutatorName, func(mgr manager.Manager) (*extensionswebhook.Webhook, error) {
-				return mutator.New(mgr, globalDefaults)
+				return mutator.New(mgr, falcoProfileManager, globalDefaults)
 			}),
 		)
 		webhookOptions = webhookcmd.NewAddToManagerOptions(
@@ -194,13 +196,10 @@ func NewAdmissionCommand(ctx context.Context) *cobra.Command {
 				}
 			}
 
-			dynamicClient, err := dynamic.NewForConfig(mgr.GetConfig())
-			if err != nil {
-				return err
+			falcoProfileManager = profile.NewFalcoProfileManager()
+			if err := profile.AddToManager(mgr, mgr, falcoProfileManager, true); err != nil {
+				return fmt.Errorf("failed to add FalcoProfile controller: %w", err)
 			}
-
-			fpm := profile.NewFalcoProfileManager(dynamicClient)
-			go fpm.StartWatch()
 
 			log.Info("Setting up webhook server")
 			if _, err := webhookOptions.Completed().AddToManager(
@@ -222,7 +221,7 @@ func NewAdmissionCommand(ctx context.Context) *cobra.Command {
 				return fmt.Errorf("could not add readycheck of webhook to manager: %w", err)
 			}
 
-			if err := maintenance.AddToManager(ctx, mgr); err != nil {
+			if err := maintenance.AddToManager(ctx, mgr, falcoProfileManager); err != nil {
 				return err
 			}
 

@@ -184,8 +184,9 @@ var _ = Describe("ShootPredicate", func() {
 
 var _ = Describe("Reconciler", func() {
 	var (
-		ctx context.Context
-		mgr sigsmanager.Manager
+		ctx       context.Context
+		mgr       sigsmanager.Manager
+		defaultPM *profile.FalcoProfileManager
 	)
 
 	BeforeEach(func() {
@@ -197,7 +198,7 @@ var _ = Describe("Reconciler", func() {
 		install.Install(mgr.GetScheme())
 		Expect(serviceinstall.AddToScheme(mgr.GetScheme())).To(Succeed())
 
-		profile.GetDummyFalcoProfileManager(
+		defaultPM = profile.GetDummyFalcoProfileManager(
 			&map[string]profile.FalcoVersion{
 				"0.99.0": {
 					Version:        "0.99.0",
@@ -226,13 +227,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, defaultPM)
 
 			result, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "no-falco", Namespace: "garden-dev"},
@@ -246,13 +248,14 @@ var _ = Describe("Reconciler", func() {
 		It("should return without error for a missing shoot", func() {
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, nil)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, defaultPM)
 
 			result, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "gone", Namespace: "garden-dev"},
@@ -269,7 +272,7 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			// Use a clock time well outside the maintenance window
 			rec := &maintenance.Reconciler{
@@ -277,6 +280,7 @@ var _ = Describe("Reconciler", func() {
 				Clock:  clocktesting.NewFakeClock(time.Date(2026, 6, 19, 12, 0, 0, 0, time.UTC)),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, defaultPM)
 
 			result, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "not-now", Namespace: "garden-dev"},
@@ -295,13 +299,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, defaultPM)
 
 			_, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "auto-update", Namespace: "garden-dev"},
@@ -320,7 +325,7 @@ var _ = Describe("Reconciler", func() {
 	Describe("Reconcile with expired version", func() {
 		It("should force-update an expired Falco version", func() {
 			expiredTime := time.Now().Add(-24 * time.Hour)
-			profile.GetDummyFalcoProfileManager(
+			expiredPM := profile.GetDummyFalcoProfileManager(
 				&map[string]profile.FalcoVersion{
 					"0.98.0": {
 						Version:        "0.98.0",
@@ -349,13 +354,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, expiredPM)
 
 			_, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "force-update", Namespace: "garden-dev"},
@@ -383,13 +389,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, defaultPM)
 
 			_, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "up-to-date", Namespace: "garden-dev"},
@@ -410,7 +417,7 @@ var _ = Describe("Reconciler", func() {
 		It("should not revert a manually-set preview version to highest supported when autoUpdate is true", func() {
 			// Regression test: user explicitly set a "preview" version (0.44.1).
 			// autoUpdate:true must not silently downgrade them back to the highest "supported" version (0.42.1).
-			profile.GetDummyFalcoProfileManager(
+			previewPM := profile.GetDummyFalcoProfileManager(
 				&map[string]profile.FalcoVersion{
 					"0.42.1": {
 						Version:        "0.42.1",
@@ -438,13 +445,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, previewPM)
 
 			_, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "preview-no-revert", Namespace: "garden-dev"},
@@ -467,7 +475,7 @@ var _ = Describe("Reconciler", func() {
 			// User is on 0.44.1 (preview) with autoUpdate:true.
 			// 0.45.1 (supported) is now available and is higher than the preview version.
 			// autoUpdate means "keep me on latest stable", so the user should be advanced to 0.45.1.
-			profile.GetDummyFalcoProfileManager(
+			supersededPM := profile.GetDummyFalcoProfileManager(
 				&map[string]profile.FalcoVersion{
 					"0.43.1": {
 						Version:        "0.43.1",
@@ -499,13 +507,14 @@ var _ = Describe("Reconciler", func() {
 
 			scheme := mgr.GetScheme()
 			fakeClient := newFakeClientWithShoot(scheme, shoot)
-			m := mutator.NewShoot(mgr, nil)
+			m := mutator.NewShoot(mgr, nil, nil)
 
 			rec := &maintenance.Reconciler{
 				Client: fakeClient,
 				Clock:  clocktesting.NewFakeClock(time.Now()),
 			}
 			setMutator(rec, m)
+			setProfileManager(rec, supersededPM)
 
 			_, err := rec.Reconcile(ctx, reconcile.Request{
 				NamespacedName: types.NamespacedName{Name: "preview-superseded", Namespace: "garden-dev"},
