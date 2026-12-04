@@ -812,6 +812,29 @@ func (s *shoot) extractFalcoConfigFromGarden(garden *operatorv1alpha1.Garden) (*
 	return nil, nil
 }
 
+// DeprecatedDestinationWarnings returns user-facing admission warnings for any deprecated
+// event destinations (e.g. "central") referenced by the given object. The destinations are
+// accepted as no-ops; the warning tells the user they have no effect and should be removed.
+// It returns no warnings when the object has no Falco config or cannot be decoded, so it
+// never interferes with the actual validation result.
+func (s *shoot) DeprecatedDestinationWarnings(obj client.Object) []string {
+	falcoConf, err := s.extractFalcoConfig(obj)
+	if err != nil || falcoConf == nil {
+		return nil
+	}
+
+	var warnings []string
+	for _, dest := range falcoConf.Destinations {
+		if slices.Contains(constants.DeprecatedDestinations, dest.Name) {
+			warnings = append(warnings, fmt.Sprintf(
+				"the %q Falco event destination is deprecated and has no effect; no events are forwarded. Please remove it from the shoot's Falco configuration.",
+				dest.Name,
+			))
+		}
+	}
+	return warnings
+}
+
 func (s *shoot) verifyNamespaceEligibility(ctx context.Context, namespace string) (bool, error) {
 	return s.checkNamespaceAnnotation(ctx, namespace, constants.AlwaysEnabledNamespaces[:], constants.NamespaceEnableAnnotation)
 }

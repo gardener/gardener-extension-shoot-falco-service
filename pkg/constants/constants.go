@@ -69,6 +69,9 @@ const (
 	FalcoEventDestinationCustom     = "custom"
 	FalcoEventDestinationOpenSearch = "opensearch"
 	FalcoEventDestinationSplunk     = "splunk"
+	// FalcoEventDestinationCentral is deprecated and now a no-op; it is retained so that
+	// existing shoots that still reference it do not fail validation. No events are forwarded.
+	FalcoEventDestinationCentral = "central"
 
 	DefaultCALifetime   = time.Hour * 24 * 365 * 2
 	DefaultCARenewAfter = DefaultCALifetime - 60*24*time.Hour
@@ -104,9 +107,13 @@ const (
 
 var (
 	AlwaysEnabledNamespaces   = []string{"garden"}
-	AllowedDestinations       = []string{FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsSeed   = []string{FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsGarden = []string{FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinations       = []string{FalcoEventDestinationCentral, FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsSeed   = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsGarden = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+
+	// DeprecatedDestinations are destination names that are still accepted for backwards
+	// compatibility but have no effect (no-op). They should be removed from shoot configurations.
+	DeprecatedDestinations = []string{FalcoEventDestinationCentral}
 
 	// Default Event logger if not specified in controller configuration
 	// (apis.Falco.DefaultEventDestination)

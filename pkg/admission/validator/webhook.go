@@ -27,11 +27,15 @@ var loggerInstance = log.Log.WithName("shoot-falco-service-validator-webhook")
 func New(mgr manager.Manager, globalDefaults []config.GlobalDefaultDestination) (*extensionswebhook.Webhook, error) {
 	loggerInstance.Info("Setting up webhook", "name", ValidatorName)
 
-	return extensionswebhook.New(mgr, extensionswebhook.Args{
+	// Keep a concrete reference to the validator so the warning decorator can reuse its
+	// decoder and Falco config extraction to detect deprecated destinations.
+	validator := NewShootValidatorWithOption(mgr, &DefaultFalcoWebhookOptions, globalDefaults)
+
+	wh, err := extensionswebhook.New(mgr, extensionswebhook.Args{
 		Name: ValidatorName,
 		Path: ValidatorPath,
 		Validators: map[extensionswebhook.Validator][]extensionswebhook.Type{
-			NewShootValidatorWithOption(mgr, &DefaultFalcoWebhookOptions, globalDefaults): {
+			validator: {
 				{Obj: &core.Shoot{}},
 				{Obj: &core.Seed{}},
 			},
@@ -41,4 +45,15 @@ func New(mgr manager.Manager, globalDefaults []config.GlobalDefaultDestination) 
 			MatchLabels: map[string]string{"extensions.extensions.gardener.cloud/shoot-falco-service": "true"},
 		},
 	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Decorate the handler so that accepted (allowed) requests still surface user-facing
+	// admission warnings for deprecated, no-op event destinations such as "central".
+	if s, ok := validator.(*shoot); ok && wh.Webhook != nil && wh.Webhook.Handler != nil {
+		wh.Webhook.Handler = newWarningHandler(wh.Webhook.Handler, s)
+	}
+
+	return wh, nil
 }
