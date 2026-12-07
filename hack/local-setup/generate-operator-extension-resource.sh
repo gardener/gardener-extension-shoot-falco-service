@@ -18,7 +18,6 @@ REPO_ROOT="$(readlink -f "$(dirname "${0}")/../..")"
 IMAGES_YAML="${REPO_ROOT}/imagevector/images.yaml"
 TMPL="${REPO_ROOT}/hack/local-setup/operator-extension-resource.yaml.tmpl"
 OUT="${REPO_ROOT}/hack/local-setup/operator-extension-resource.yaml"
-YQ="${REPO_ROOT}/hack/tools/bin/linux-amd64/yq"
 
 MIRROR_PREFIX="europe-docker.pkg.dev/sap-se-gcp-k8s-delivery/releases-public/registry-1_docker_io"
 FALCO_OPS_REPO="registry.local.gardener.cloud:5001/local-skaffold/falco-ops"
@@ -31,13 +30,13 @@ build_image_vector_overwrite() {
   echo "${indent}images:"
 
   local count
-  count=$("${YQ}" e '.images | length' "${IMAGES_YAML}")
+  count=$(yq e '.images | length' "${IMAGES_YAML}")
 
   for ((i = 0; i < count; i++)); do
     local name repo tag
-    name=$("${YQ}" e ".images[${i}].name" "${IMAGES_YAML}")
-    repo=$("${YQ}" e ".images[${i}].repository" "${IMAGES_YAML}")
-    tag=$("${YQ}" e ".images[${i}].tag // \"\"" "${IMAGES_YAML}")
+    name=$(yq e ".images[${i}].name" "${IMAGES_YAML}")
+    repo=$(yq e ".images[${i}].repository" "${IMAGES_YAML}")
+    tag=$(yq e ".images[${i}].tag // \"\"" "${IMAGES_YAML}")
 
     if [[ "${name}" == "falco-ops" ]]; then
       # falco-ops is built and pushed locally by skaffold; always use the local kind registry.
@@ -57,9 +56,9 @@ build_image_vector_overwrite() {
     if [[ -n "${tag}" && "${tag}" != "null" ]]; then
       echo "${indent}  tag: ${tag}"
     fi
-    if [[ -n "$("${YQ}" e ".images[${i}].version // \"\"" "${IMAGES_YAML}")" ]]; then
+    if [[ -n "$(yq e ".images[${i}].version // \"\"" "${IMAGES_YAML}")" ]]; then
       local version
-      version=$("${YQ}" e ".images[${i}].version" "${IMAGES_YAML}")
+      version=$(yq e ".images[${i}].version" "${IMAGES_YAML}")
       if [[ "${version}" != "null" ]]; then
         echo "${indent}  version: ${version}"
       fi
@@ -67,13 +66,13 @@ build_image_vector_overwrite() {
   done
 }
 
-IMAGE_VECTOR_OVERWRITE="$(build_image_vector_overwrite)"
-
-# Substitute the placeholder — sed requires the replacement to be on one line,
-# so we use awk to do a multi-line replacement.
-awk -v block="${IMAGE_VECTOR_OVERWRITE}" '
-/@@IMAGE_VECTOR_OVERWRITE@@/ { print block; next }
-{ print }
-' "${TMPL}" > "${OUT}"
+# Substitute the placeholder with the generated block.
+# The block is piped in on stdin (first awk file "-") rather than passed via awk -v,
+# because BSD/macOS awk rejects embedded newlines in a -v assignment.
+build_image_vector_overwrite | awk '
+  NR==FNR { block = block $0 ORS; next }
+  /@@IMAGE_VECTOR_OVERWRITE@@/ { printf "%s", block; next }
+  { print }
+' - "${TMPL}" > "${OUT}"
 
 echo "Generated ${OUT}"
