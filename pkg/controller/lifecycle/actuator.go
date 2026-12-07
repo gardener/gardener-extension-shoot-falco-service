@@ -451,7 +451,10 @@ func (a *actuator) createControlPlaneResources(ctx context.Context, log logr.Log
 		return nil
 	}
 	log.Info("Creating Falco control plane resources for " + reconcileCtx.Namespace)
-	values := map[string]interface{}{}
+	values := map[string]interface{}{
+		"falcosidekick": map[string]interface{}{
+			"enabled": reconcileCtx.FalcosidekickEnabled,
+		},
 
 	renderer, err := chartrenderer.NewForConfig(a.config)
 	if err != nil {
