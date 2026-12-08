@@ -32,12 +32,29 @@ rules:
 - apiGroups:
   - ""
   resources:
-  - namespaces
   - services
   verbs:
   - get
   - list
   - watch
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  verbs:
+  - get
+  - list
+  - watch
+# The extension deletes only its own "falco" namespace on seed/garden teardown,
+# so the delete permission is scoped to that single namespace rather than cluster-wide.
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  resourceNames:
+  - falco
+  verbs:
+  - delete
 - apiGroups:
   - extensions.gardener.cloud
   resources:
@@ -101,6 +118,14 @@ rules:
   - patch
   - update
   - delete
+- apiGroups:
+  - operator.gardener.cloud
+  resources:
+  - gardens
+  verbs:
+  - get
+  - list
+  - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

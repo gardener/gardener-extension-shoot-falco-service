@@ -15,7 +15,10 @@ import (
 
 	extensionswebhook "github.com/gardener/gardener/extensions/pkg/webhook"
 	"github.com/gardener/gardener/pkg/apis/core"
+	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
+	operatorv1alpha1 "github.com/gardener/gardener/pkg/apis/operator/v1alpha1"
 	"github.com/spf13/pflag"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -101,6 +104,9 @@ type shoot struct {
 }
 
 // Validate implements extensionswebhook.Validator.Validate
+// Note: the Garden case below is not currently reachable — operatorv1alpha1.Garden is not registered
+// as a webhook target because the Garden CRD lives on the runtime cluster, not the virtual garden
+// where this admission service runs. The validation logic is kept here for future use.
 func (s *shoot) Validate(ctx context.Context, new, old client.Object) error {
 
 	switch newObj := new.(type) {
@@ -113,6 +119,9 @@ func (s *shoot) Validate(ctx context.Context, new, old client.Object) error {
 
 	case *core.Seed:
 		return s.validateSeed(ctx, newObj)
+
+	case *operatorv1alpha1.Garden:
+		return s.validateGarden(ctx, newObj)
 
 	default:
 		return fmt.Errorf("wrong object type %T", new)
@@ -188,6 +197,9 @@ func (s *shoot) validateSeed(_ context.Context, seed *core.Seed) error {
 	if err != nil {
 		return err
 	}
+	if falcoConf == nil {
+		return nil
+	}
 
 	allErrs := []error{}
 
@@ -200,6 +212,36 @@ func (s *shoot) validateSeed(_ context.Context, seed *core.Seed) error {
 	}
 
 	if err := s.verifyEventDestinationsSeed(falcoConf, seed); err != nil {
+		allErrs = append(allErrs, err)
+	}
+
+	if len(allErrs) > 0 {
+		return errors.Join(allErrs...)
+	}
+
+	return nil
+}
+
+func (s *shoot) validateGarden(_ context.Context, garden *operatorv1alpha1.Garden) error {
+	falcoConf, err := s.extractFalcoConfigFromGarden(garden)
+	if err != nil {
+		return err
+	}
+	if falcoConf == nil {
+		return nil
+	}
+
+	allErrs := []error{}
+
+	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+
+	if err := verifyRules(falcoConf, toNamedResourceRefs(garden.Spec.Resources)); err != nil {
+		allErrs = append(allErrs, err)
+	}
+
+	if err := s.verifyEventDestinationsGarden(falcoConf, garden); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -316,6 +358,26 @@ func (s *shoot) verifyEventDestinations(falcoConf *service.FalcoServiceConfig, s
 
 func (s *shoot) verifyEventDestinationsSeed(falcoConf *service.FalcoServiceConfig, seed *core.Seed) error {
 	return s.verifyEventDestinationsCommon(falcoConf, seed.Spec.Resources, constants.AllowedDestinationsSeed)
+}
+
+func (s *shoot) verifyEventDestinationsGarden(falcoConf *service.FalcoServiceConfig, garden *operatorv1alpha1.Garden) error {
+	return s.verifyEventDestinationsCommon(falcoConf, toNamedResourceRefs(garden.Spec.Resources), constants.AllowedDestinationsGarden)
+}
+
+// toNamedResourceRefs converts operator v1alpha1 NamedResourceReference slice to core NamedResourceReference slice.
+func toNamedResourceRefs(refs []gardencorev1beta1.NamedResourceReference) []core.NamedResourceReference {
+	result := make([]core.NamedResourceReference, 0, len(refs))
+	for _, r := range refs {
+		result = append(result, core.NamedResourceReference{
+			Name: r.Name,
+			ResourceRef: autoscalingv1.CrossVersionObjectReference{
+				APIVersion: r.ResourceRef.APIVersion,
+				Kind:       r.ResourceRef.Kind,
+				Name:       r.ResourceRef.Name,
+			},
+		})
+	}
+	return result
 }
 
 func (s *shoot) verifyEventDestinationsCommon(falcoConf *service.FalcoServiceConfig, resources []core.NamedResourceReference, allowedDestinations []string) error {
@@ -750,7 +812,26 @@ func (s *shoot) extractFalcoConfig(obj client.Object) (*service.FalcoServiceConf
 		}
 		return falcoConfig, nil
 	}
-	return nil, fmt.Errorf("no FalcoConfig found in extensions")
+	return nil, nil
+}
+
+func (s *shoot) extractFalcoConfigFromGarden(garden *operatorv1alpha1.Garden) (*service.FalcoServiceConfig, error) {
+	if garden == nil {
+		return nil, fmt.Errorf("resource pointer was nil")
+	}
+	for i := range garden.Spec.Extensions {
+		if garden.Spec.Extensions[i].Type == constants.ExtensionType {
+			ext := &garden.Spec.Extensions[i]
+			if ext.ProviderConfig != nil {
+				falcoConfig := &service.FalcoServiceConfig{}
+				if _, _, err := s.decoder.Decode(ext.ProviderConfig.Raw, nil, falcoConfig); err != nil {
+					return nil, fmt.Errorf("failed to decode %s provider config: %w", ext.Type, err)
+				}
+				return falcoConfig, nil
+			}
+		}
+	}
+	return nil, nil
 }
 
 func (s *shoot) verifyNamespaceEligibility(ctx context.Context, namespace string) (bool, error) {
@@ -793,4 +874,125 @@ func isCentralLoggingEnabled(falcoConf *service.FalcoServiceConfig) bool {
 		}
 	}
 	return false
+}
+
+// ValidateForGarden validates a FalcoServiceConfig in the context of a Garden object.
+// Called from the lifecycle actuator because no admission webhook runs for garden-class extensions.
+func ValidateForGarden(ctx context.Context, falcoConf *service.FalcoServiceConfig, garden *operatorv1alpha1.Garden, globalDefaultDestinations []config.GlobalDefaultDestination) error {
+	s := &shoot{
+		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
+	}
+	allErrs := []error{}
+	if err := s.verifyEventDestinationsGarden(falcoConf, garden); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := verifySeedGardenFalcoConfig(falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	return errors.Join(allErrs...)
+}
+
+// ValidateForSeed validates a FalcoServiceConfig in the context of a Seed object.
+// Called from the lifecycle actuator because the admission webhook may not run for seed-class extensions.
+func ValidateForSeed(ctx context.Context, falcoConf *service.FalcoServiceConfig, seed *gardencorev1beta1.Seed, globalDefaultDestinations []config.GlobalDefaultDestination) error {
+	s := &shoot{
+		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
+	}
+	resources := toNamedResourceRefs(seed.Spec.Resources)
+	allErrs := []error{}
+	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := verifyRules(falcoConf, resources); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := s.verifyEventDestinationsCommon(falcoConf, resources, constants.AllowedDestinationsSeed); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := verifySeedGardenFalcoConfig(falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	return errors.Join(allErrs...)
+}
+
+// verifySeedGardenFalcoConfig rejects adaptive-resources configuration that cannot be
+// honored on a seed or garden ("soil"/runtime) cluster, which has no Gardener worker pools:
+//   - WorkerPoolResources / WorkerPoolEngineConfig are keyed by worker-pool name and are
+//     meaningless without pools.
+//   - Resources cpu/memory values must be plain Kubernetes quantities; formula expressions
+//     (e.g. "NodeCPU < 2 ? 200 : 400") can only be evaluated against per-pool machine-type
+//     capacity, which does not exist here.
+//
+// Global EngineConfig and plain-quantity Resources are allowed.
+func verifySeedGardenFalcoConfig(falcoConf *service.FalcoServiceConfig) error {
+	if falcoConf == nil || falcoConf.FalcoConfig == nil {
+		return nil
+	}
+	fc := falcoConf.FalcoConfig
+	allErrs := []error{}
+
+	if len(fc.WorkerPoolResources) > 0 {
+		allErrs = append(allErrs, fmt.Errorf("falcoConfig.workerPoolResources is not supported on seed/garden deployments: there are no worker pools"))
+	}
+	if len(fc.WorkerPoolEngineConfig) > 0 {
+		allErrs = append(allErrs, fmt.Errorf("falcoConfig.workerPoolEngineConfig is not supported on seed/garden deployments: there are no worker pools"))
+	}
+	if fc.Resources != nil {
+		for field, value := range falcoResourceValues(fc.Resources) {
+			if value == "" {
+				continue
+			}
+			if _, err := resource.ParseQuantity(value); err != nil {
+				allErrs = append(allErrs, fmt.Errorf(
+					"falcoConfig.resources.%s must be a plain quantity on seed/garden deployments (got %q): resource formulas require worker-pool node capacity, which does not exist here",
+					field, value))
+			}
+		}
+	}
+	return errors.Join(allErrs...)
+}
+
+// falcoResourceValues flattens a FalcoResources into a field-path→value map for validation.
+func falcoResourceValues(r *service.FalcoResources) map[string]string {
+	out := map[string]string{}
+	add := func(prefix string, rv *service.ResourceValues) {
+		if rv == nil {
+			return
+		}
+		if rv.Cpu != nil {
+			out[prefix+".cpu"] = *rv.Cpu
+		}
+		if rv.Memory != nil {
+			out[prefix+".memory"] = *rv.Memory
+		}
+	}
+	add("requests", r.Requests)
+	add("limits", r.Limits)
+	return out
+}
+
+// ValidateForShoot validates an (already extracted) FalcoServiceConfig for a shoot.
+// It is called inline from the lifecycle actuator so the config is still validated when no
+// admission webhook is deployed. It covers the config-correctness checks (version, rules,
+// destinations, resources) but NOT the admission-only policy checks (restricted usage /
+// centralized logging), which depend on admission options the controller does not have.
+func ValidateForShoot(ctx context.Context, falcoConf *service.FalcoServiceConfig, resources []gardencorev1beta1.NamedResourceReference, globalDefaultDestinations []config.GlobalDefaultDestination) error {
+	s := &shoot{
+		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
+	}
+	namedRefs := toNamedResourceRefs(resources)
+	allErrs := []error{}
+	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := verifyRules(falcoConf, namedRefs); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := s.verifyEventDestinationsCommon(falcoConf, namedRefs, constants.AllowedDestinations); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	if err := verifyFalcoConfigResources(falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+	return errors.Join(allErrs...)
 }

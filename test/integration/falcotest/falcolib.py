@@ -1053,3 +1053,352 @@ def wait_for_shoot_system_components_healthy(
     raise Exception(
         f"SystemComponentsHealthy did not become True within {timeout_seconds}s"
     )
+
+
+# ---------------------------------------------------------------------------
+# Seed-class ("Falco on non-Gardener-managed seeds / soils") helpers
+# ---------------------------------------------------------------------------
+#
+# A non-Gardener-managed seed (a "soil") runs the Falco extension as a
+# seed-class Extension rather than a shoot-class one.  In the local dev setup
+# the runtime/seed cluster stands in for such a soil: the Seed object lives on
+# the virtual garden, while the Falco workloads land in the `falco` namespace
+# on the seed cluster itself.
+#
+# Unlike shoot-class deployment there is no admission webhook for seed-class
+# extensions, and `logging` is not an allowed seed destination — use
+# `opensearch` (or stdout/custom/splunk/central).
+
+falco_seed_namespace = "falco"
+
+
+def get_seed(garden_api_client, seed_name: str) -> dict:
+    """Read a cluster-scoped Seed object from the (virtual) garden."""
+    resource_path = f"/apis/core.gardener.cloud/v1beta1/seeds/{seed_name}"
+    header_params = {"Accept": "application/json, */*"}
+    data, status, headers = api_request(
+        garden_api_client,
+        method="GET",
+        resource_path=resource_path,
+        header_params=header_params)
+    return data
+
+
+def patch_seed(garden_api_client, seed_name: str, patch: list):
+    """Apply a JSON-patch (list of ops) to a Seed object."""
+    resource_path = f"/apis/core.gardener.cloud/v1beta1/seeds/{seed_name}"
+    header_params = {
+        "Accept": "application/json, */*",
+        "Content-Type": "application/json-patch+json",
+    }
+    data, status, headers = api_request(
+        garden_api_client,
+        method="PATCH",
+        resource_path=resource_path,
+        header_params=header_params,
+        body=patch)
+    return data
+
+
+def create_secret(api_client, namespace: str, name: str, string_data: dict):
+    """Create (or replace) an Opaque secret with stringData in a namespace.
+
+    Idempotent: if the secret already exists it is deleted and recreated so the
+    data always matches the caller's intent.
+    """
+    cv1 = client.CoreV1Api(api_client)
+    body = client.V1Secret(
+        metadata=client.V1ObjectMeta(name=name, namespace=namespace),
+        string_data=string_data,
+        type="Opaque",
+    )
+    try:
+        cv1.create_namespaced_secret(namespace=namespace, body=body)
+        logger.info(f"Created secret {namespace}/{name}")
+    except ApiException as e:
+        if e.status == 409:
+            cv1.delete_namespaced_secret(namespace=namespace, name=name)
+            cv1.create_namespaced_secret(namespace=namespace, body=body)
+            logger.info(f"Replaced existing secret {namespace}/{name}")
+        else:
+            raise
+
+
+def delete_secret(api_client, namespace: str, name: str):
+    """Delete a secret, ignoring NotFound."""
+    cv1 = client.CoreV1Api(api_client)
+    try:
+        cv1.delete_namespaced_secret(namespace=namespace, name=name)
+        logger.info(f"Deleted secret {namespace}/{name}")
+    except ApiException as e:
+        if e.status != 404:
+            raise
+
+
+def _seed_falco_extension_index(seed: dict) -> int:
+    """Return the index of the shoot-falco-service extension in the Seed spec, or -1."""
+    for i, ext in enumerate(seed.get("spec", {}).get("extensions", []) or []):
+        if ext.get("type") == "shoot-falco-service":
+            return i
+    return -1
+
+
+def add_resource_ref_to_seed(garden_api_client, seed_name: str, ref_name: str,
+                             kind: str, object_name: str, api_version: str = "v1"):
+    """Ensure spec.resources on the Seed maps ref_name -> the given object.
+
+    Idempotent: replaces an existing entry of the same name, otherwise appends.
+    Creates the resources list if absent.
+    """
+    seed = get_seed(garden_api_client, seed_name)
+    resources = seed.get("spec", {}).get("resources", []) or []
+    entry = {
+        "name": ref_name,
+        "resourceRef": {"apiVersion": api_version, "kind": kind, "name": object_name},
+    }
+    for i, r in enumerate(resources):
+        if r.get("name") == ref_name:
+            patch = [{"op": "replace", "path": f"/spec/resources/{i}", "value": entry}]
+            patch_seed(garden_api_client, seed_name, patch)
+            return
+    if resources:
+        patch = [{"op": "add", "path": "/spec/resources/-", "value": entry}]
+    else:
+        patch = [{"op": "add", "path": "/spec/resources", "value": [entry]}]
+    patch_seed(garden_api_client, seed_name, patch)
+
+
+def remove_resource_ref_from_seed(garden_api_client, seed_name: str, ref_name: str):
+    """Remove a spec.resources entry from the Seed by name (idempotent)."""
+    seed = get_seed(garden_api_client, seed_name)
+    resources = seed.get("spec", {}).get("resources", []) or []
+    for i, r in enumerate(resources):
+        if r.get("name") == ref_name:
+            patch = [{"op": "remove", "path": f"/spec/resources/{i}"}]
+            patch_seed(garden_api_client, seed_name, patch)
+            return
+
+
+def add_falco_to_seed(garden_api_client, seed_name: str, falco_version: str,
+                      destinations: list):
+    """Add (or replace) the shoot-falco-service extension on the Seed object.
+
+    `destinations` is a list of destination dicts, e.g.
+    [{"name": "opensearch", "resourceSecretName": "opensearch-config"}].
+    Only seed-allowed destinations are valid (not `logging`).
+    """
+    provider_config = {
+        "apiVersion": "falco.extensions.gardener.cloud/v1alpha1",
+        "kind": "FalcoServiceConfig",
+        "falcoVersion": falco_version,
+        "destinations": destinations,
+    }
+    ext = {"type": "shoot-falco-service", "providerConfig": provider_config}
+    seed = get_seed(garden_api_client, seed_name)
+    idx = _seed_falco_extension_index(seed)
+    extensions = seed.get("spec", {}).get("extensions", []) or []
+    if idx >= 0:
+        patch = [{"op": "replace", "path": f"/spec/extensions/{idx}", "value": ext}]
+    elif extensions:
+        patch = [{"op": "add", "path": "/spec/extensions/-", "value": ext}]
+    else:
+        patch = [{"op": "add", "path": "/spec/extensions", "value": [ext]}]
+    patch_seed(garden_api_client, seed_name, patch)
+    logger.info(f"Added shoot-falco-service extension to seed {seed_name} (version {falco_version})")
+
+
+def remove_falco_from_seed(garden_api_client, seed_name: str):
+    """Remove the shoot-falco-service extension from the Seed object (idempotent)."""
+    seed = get_seed(garden_api_client, seed_name)
+    idx = _seed_falco_extension_index(seed)
+    if idx < 0:
+        logger.info(f"shoot-falco-service extension not present on seed {seed_name}, skipping")
+        return
+    patch = [{"op": "remove", "path": f"/spec/extensions/{idx}"}]
+    patch_seed(garden_api_client, seed_name, patch)
+    logger.info(f"Removed shoot-falco-service extension from seed {seed_name}")
+
+
+def wait_for_namespace(api_client, namespace: str, timeout_seconds: int = 180):
+    """Wait until a namespace exists."""
+    logger.info(f"Waiting for namespace {namespace} to appear")
+    cv1 = client.CoreV1Api(api_client)
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            cv1.read_namespace(name=namespace)
+            logger.info(f"Namespace {namespace} present")
+            return
+        except ApiException as e:
+            if e.status != 404:
+                raise
+        time.sleep(5)
+    raise Exception(f"Timed out waiting for namespace {namespace}")
+
+
+def wait_for_namespace_absent(api_client, namespace: str, timeout_seconds: int = 180):
+    """Wait until a namespace no longer exists (NotFound)."""
+    logger.info(f"Waiting for namespace {namespace} to be deleted")
+    cv1 = client.CoreV1Api(api_client)
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            cv1.read_namespace(name=namespace)
+        except ApiException as e:
+            if e.status == 404:
+                logger.info(f"Namespace {namespace} deleted")
+                return
+            raise
+        time.sleep(5)
+    raise Exception(f"Timed out waiting for namespace {namespace} to be deleted")
+
+
+def wait_for_deployment_available(api_client, namespace: str, name: str,
+                                  timeout_seconds: int = 300):
+    """Wait until a Deployment reports at least one available replica."""
+    logger.info(f"Waiting for deployment {namespace}/{name} to become available")
+    apps_v1 = client.AppsV1Api(api_client)
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            dep = apps_v1.read_namespaced_deployment(name=name, namespace=namespace)
+            available = (dep.status.available_replicas or 0) if dep.status else 0
+            if available >= 1:
+                logger.info(f"Deployment {namespace}/{name} available ({available} replicas)")
+                return
+            logger.info(f"Deployment {namespace}/{name} not yet available ({available} replicas)")
+        except ApiException as e:
+            if e.status != 404:
+                raise
+            logger.info(f"Deployment {namespace}/{name} not found yet")
+        time.sleep(10)
+    raise Exception(f"Timed out waiting for deployment {namespace}/{name}")
+
+
+def wait_for_daemonset_ready(api_client, namespace: str, name: str,
+                             timeout_seconds: int = 300):
+    """Wait until a DaemonSet has desired>0 and all desired pods are ready."""
+    logger.info(f"Waiting for daemonset {namespace}/{name} to become ready")
+    apps_v1 = client.AppsV1Api(api_client)
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        try:
+            ds = apps_v1.read_namespaced_daemon_set(name=name, namespace=namespace)
+            desired = ds.status.desired_number_scheduled or 0
+            ready = ds.status.number_ready or 0
+            if desired > 0 and ready >= desired:
+                logger.info(f"DaemonSet {namespace}/{name} ready ({ready}/{desired})")
+                return
+            logger.info(f"DaemonSet {namespace}/{name} not ready yet ({ready}/{desired})")
+        except ApiException as e:
+            if e.status != 404:
+                raise
+            logger.info(f"DaemonSet {namespace}/{name} not found yet")
+        time.sleep(10)
+    raise Exception(f"Timed out waiting for daemonset {namespace}/{name}")
+
+
+def run_event_generator_in_namespace(api_client, namespace: str = "default",
+                                     pod_name: str = "falco-event-generator"):
+    """Run the Falco event generator as a one-shot pod in the given namespace.
+
+    Returns nothing; the generated syscalls are what Falco detects.  Use
+    delete_pod() to clean up afterwards.
+    """
+    cv1 = client.CoreV1Api(api_client)
+    pod_spec = {
+        "kind": "Pod",
+        "apiVersion": "v1",
+        "metadata": {"name": pod_name},
+        "spec": {
+            "containers": [{
+                "name": pod_name,
+                "image": "falcosecurity/event-generator:latest",
+                # Run the full syscall action set in a loop: this fires many rules
+                # ("Clear Log Activities", "Find AWS Credentials", etc.) within seconds,
+                # which is far more reliable than a single action like syscall.Ptrace.
+                "args": ["run", "--loop"],
+                "resources": {},
+            }],
+            "restartPolicy": "Always",
+            "dnsPolicy": "ClusterFirst",
+        },
+    }
+    try:
+        cv1.create_namespaced_pod(namespace, pod_spec)
+    except ApiException as e:
+        if e.status == 409:
+            cv1.delete_namespaced_pod(namespace=namespace, name=pod_name)
+            time.sleep(3)
+            cv1.create_namespaced_pod(namespace, pod_spec)
+        else:
+            raise
+    logger.info(f"Created event generator pod {namespace}/{pod_name}")
+    if not pod_running(api_client, namespace, pod_name):
+        raise Exception("Event generator pod is not running")
+
+
+def delete_pod(api_client, namespace: str, pod_name: str):
+    """Delete a pod, ignoring NotFound."""
+    cv1 = client.CoreV1Api(api_client)
+    try:
+        cv1.delete_namespaced_pod(namespace=namespace, name=pod_name)
+        logger.info(f"Deleted pod {namespace}/{pod_name}")
+    except ApiException as e:
+        if e.status != 404:
+            raise
+
+
+def wait_for_falco_detecting(api_client, namespace: str, timeout_seconds: int = 180) -> bool:
+    """Wait until Falco has attached its driver and started reading syscalls.
+
+    A DaemonSet reporting Ready does NOT mean Falco is already detecting: the modern
+    BPF probe is attached a few seconds later, and only then are events generated in the
+    meantime observed. We poll the Falco pod logs for the "Opening 'syscall' source" /
+    "Starting health webserver" markers that indicate the engine is live, so callers do
+    not run the event generator into a probe that is not attached yet.
+    """
+    logger.info(f"Waiting for Falco to start detecting in {namespace}")
+    markers = ("opening 'syscall' source", "starting internal webserver", "starting health webserver")
+    deadline = time.time() + timeout_seconds
+    while time.time() < deadline:
+        logs = pod_logs_from_label_selector(api_client, namespace, falco_pod_label_selector)
+        for _, text in logs.items():
+            low = (text or "").lower()
+            if any(m in low for m in markers):
+                logger.info("Falco engine is live (syscall source opened)")
+                return True
+        time.sleep(5)
+    logger.info("Timed out waiting for Falco to start detecting (continuing anyway)")
+    return False
+
+
+def falcosidekick_received_event(api_client, namespace: str,
+                                 timeout_seconds: int = 240) -> bool:
+    """Poll the falcosidekick logs for evidence that it received a Falco event.
+
+    falcosidekick logs `Falco's payload :` (debug) when it receives an event from Falco.
+    Returns True as soon as that marker appears in any falcosidekick pod's logs within the
+    timeout.
+
+    Note on timing: Falco needs a short warmup after its DaemonSet reports Ready before the
+    BPF probe is attached and events are detected. Callers should keep a looping event
+    generator running for the whole window, and this poll uses a generous default timeout so
+    the warmup does not cause a spurious failure.
+    """
+    logger.info(f"Checking falcosidekick logs in {namespace} for received events")
+    deadline = time.time() + timeout_seconds
+    # falcosidekick logs "Falco's payload :" (debug) when it receives an event. We match on
+    # "payload :" rather than the full phrase because the Kubernetes client returns the log with
+    # the apostrophe in "Falco's" backslash-escaped ("Falco\'s"), which would defeat a match on
+    # the literal "falco's payload".
+    marker = "payload :"
+    while time.time() < deadline:
+        logs = pod_logs_from_label_selector(
+            api_client, namespace, falcosidekick_pod_label_selector)
+        for pod_name, text in logs.items():
+            if marker in (text or "").lower():
+                logger.info(f"falcosidekick {pod_name} received a Falco event")
+                return True
+        time.sleep(10)
+    return False

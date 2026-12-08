@@ -1,5 +1,5 @@
 {{- if not .Values.daemonSetOnly }}
-{{- if or .Values.gardenerExtensionShootFalcoService.output.valiEnabled .Values.gardenerExtensionShootFalcoService.output.otlpEnabled }}
+{{- if .Values.gardenerExtensionShootFalcoService.output.createFalcosidekickServiceAccount }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -32,6 +32,6 @@ roleRef:
 subjects:
 - kind: ServiceAccount
   name: gardener-falcosidekick
-  namespace: kube-system
+  namespace: {{ .Release.Namespace }}
 {{- end }}
 {{- end }}

@@ -5,112 +5,61 @@ description: Run Falco extension integration tests against a local Gardener deve
 
 # Run Integration Tests
 
-Run the integration tests for the Falco shoot extension against a local Gardener dev environment.
+**Assume the local dev environment is already up and the shoot exists.**  
+**Do NOT set anything up. Do NOT debug failures beyond capturing output.**  
+**Run the tests, report results, stop.**
 
-## IMPORTANT: Read the official docs first
-
-Before doing anything with the local setup, read the Gardener local setup documentation:
+## Constants
 
 ```
-../gardener/docs/deployment/getting_started_locally.md
+REPO_ROOT=/mnt/d040949/home/ccloud/go/src/github.com/gardener/gardener-extension-shoot-falco-service
+GARDEN_KC=~/go/src/github.com/gardener/gardener/dev-setup/kubeconfigs/virtual-garden/kubeconfig
+PROJECT_NS=garden-local
+SHOOT_NAME=local
+TEST_DIR=${REPO_ROOT}/test/integration
 ```
 
-This is authoritative. Do not guess or improvise — the local setup is sensitive to ordering and uses specific make targets. Getting them wrong leads to subtle failures (DNS not configured, registry unreachable, CoreDNS not patched, etc.) that are hard to debug.
+## Steps
 
-## Prerequisites
-
-- `../gardener` sibling directory checked out
-- Docker running with sufficient resources (≥8 CPUs, ≥8Gi RAM, ≥120Gi disk)
-- `gcloud auth login` completed (images pulled from `europe-docker.pkg.dev`)
-
-## Setting up the local dev environment
+0. **Build and deploy the extension from the current branch first** — always, without asking:
 
 ```bash
-hack/local_setup.sh
+cd ${REPO_ROOT}
+KUBECONFIG=~/go/src/github.com/gardener/gardener/dev-setup/gardenlet/components/kubeconfigs/seed-local/kubeconfig make extension-up
 ```
 
-This script does exactly what the Gardener local setup docs describe:
+Wait for `make extension-up` to complete (it builds the binary, pushes to the local registry, and deploys via skaffold). This takes ~1-2 minutes. If it fails, report the error and stop.
 
-1. `cd ../gardener && make kind-up` — creates kind cluster + local registry + DNS/loopback
-2. `make gardener-up` — deploys operator, garden CR, gardenlet/seed (all in one)
-3. Applies Falco CRDs + FalcoProfile to the virtual garden cluster
-4. `make extension-up` — builds and deploys the Falco extension via skaffold
-
-**Kubeconfigs** (relative to `../gardener`):
-
-| Purpose | Path |
-|---------|------|
-| Runtime cluster (kind) | `dev-setup/kubeconfigs/runtime/kubeconfig` |
-| Virtual garden | `dev-setup/kubeconfigs/virtual-garden/kubeconfig` |
-
-## CRITICAL: Never apply operator-extension-resource.yaml manually
-
-`hack/local-setup/operator-extension-resource.yaml` contains bare `local-skaffold/...` image refs as placeholders. Skaffold rewrites these to fully-qualified `registry.local.gardener.cloud:5001/...@sha256:...` refs when it deploys.
-
-**Never** run `kubectl apply -f hack/local-setup/operator-extension-resource.yaml` directly. Always use `make extension-up`, which runs skaffold and injects the correct resolved refs. Manually applying the file breaks the Extension resource with unresolvable refs, causing `ControllerInstallation` failures and the shoot reconciliation to hang at 0%.
-
-If you accidentally apply it manually, fix it by running `make extension-up` again.
-
-## Creating a shoot
-
-After `local_setup.sh` completes, create a shoot using the Gardener example (not the Extension resource file):
+1. Set up venv and install deps (once):
 
 ```bash
-GARDEN_KC="../gardener/dev-setup/kubeconfigs/virtual-garden/kubeconfig"
-kubectl --kubeconfig "${GARDEN_KC}" apply -f ../gardener/example/provider-local/shoot.yaml
+cd ${TEST_DIR}
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt -q
 ```
 
-Then wait for the shoot to be ready:
+2. Run the tests with a hard timeout. Use `-x` to stop on first failure unless running all tests is explicitly requested:
 
 ```bash
-kubectl --kubeconfig "${GARDEN_KC}" -n garden-local get shoot local -w
-```
-
-The shoot is ready when `lastOperation.state == Succeeded`.
-
-## Running the tests
-
-```bash
-REPO_ROOT=$(git rev-parse --show-toplevel)
-GARDEN_KC="${REPO_ROOT}/../gardener/dev-setup/kubeconfigs/virtual-garden/kubeconfig"
-test/integration/falco-integration.sh "${GARDEN_KC}" garden-local local
-```
-
-## Running a single test
-
-```bash
-REPO_ROOT=$(git rev-parse --show-toplevel)
-GARDEN_KC="${REPO_ROOT}/../gardener/dev-setup/kubeconfigs/virtual-garden/kubeconfig"
-cd test/integration
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pytest test_falco.py::test_cluster_purpose \
+cd ${TEST_DIR}
+source .venv/bin/activate
+pytest test_falco.py \
   --garden-kubeconfig "${GARDEN_KC}" \
-  --project-namespace garden-local \
-  --shoot-name local
+  --project-namespace "${PROJECT_NS}" \
+  --shoot-name "${SHOOT_NAME}" \
+  -v --tb=short --timeout=300
 ```
 
-## Tearing down
+If only specific tests were requested, add `-k <test_name>` to the pytest command.
 
-```bash
-cd ../gardener && make kind-down
-```
+3. **Report the result**: paste the pytest summary (the last ~30 lines of output). State clearly: PASSED / FAILED / ERROR and which tests failed.
 
-## What the tests verify
+## Rules
 
-- `test_falco_deployment` — basic deployment with custom rules and event routing
-- `test_falco_deployment_with_all_rules` — all standard rule sets loaded
-- `test_all_falco_versions` — cycles through every version in the FalcoProfile
-- `test_event_generator` — end-to-end: generate a security event and verify it reaches Loki
-- `test_no_output` — stdout-only mode (no falcosidekick)
-- `test_node_selector` — DaemonSet node selector targeting
-- `test_cluster_purpose` — verifies `cluster_purpose` customfield in falcosidekick config
-
-## Troubleshooting
-
-- **`gcloud auth`**: Run `gcloud auth login` and `gcloud auth configure-docker europe-docker.pkg.dev`
-- **Extension not becoming ready**: Check `kubectl get extension extension-shoot-falco-service -o yaml` — if refs are bare `local-skaffold/...`, run `make extension-up` again
-- **Shoot stuck at 0%**: Check `kubectl -n garden logs -l app=gardenlet --tail=50 | grep error` — likely the extension is not installed. Check the Extension resource.
-- **Shoot stuck during create**: Check `kubectl --kubeconfig <garden-kc> describe shoot -n garden-local local`
-- **After host reboot**: Loopback IPs may be lost; restore with `cd ../gardener && ./dev-setup/infra.sh setup-loopback-devices`
-- **Python kubernetes library**: The tests use `call_api(..., response_types_map={...})` — this is the v30+ API. If you see `unexpected keyword argument 'response_type'`, the library was downgraded; pin `kubernetes>=30` or update.
+- **Stop immediately on any error** — do not investigate, do not retry, do not read logs.
+- **Do NOT** investigate why a test failed — just report the failure message from pytest output.
+- **Do NOT** read extension logs, check ManagedResources, examine shoot state, or run any kubectl commands beyond what is listed above.
+- **Do NOT** redeploy the extension again after step 0, or modify the shoot in any way.
+- **Do NOT** run for more than 10 minutes total (steps 0–3 combined). Kill and report timeout if exceeded.
+- If any step fails (make, pip, pytest), paste the last 20 lines of its output and stop.

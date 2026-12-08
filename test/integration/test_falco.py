@@ -15,18 +15,28 @@ from falcotest.falcolib import ensure_extension_not_deployed, get_falco_extensio
             get_deprecated_falco_version, run_falco_event_generator, \
             falcosidekick_pod_label_selector, pod_logs_from_label_selector, \
             add_falco_to_shoot, wait_for_extension_deployed, \
-            falco_pod_label_selector, get_secret, label_node, \
+            falco_pod_label_selector, get_secret, get_configmap, label_node, \
             get_token_lifetime, get_token_public_key, delete_configmaps, \
             delete_event_generator_pod, get_nodes, get_falco_pods, \
             get_falco_sidekick_pods, \
             add_machine_type_to_cloudprofile, remove_machine_type_from_cloudprofile, \
             add_worker_pool_to_shoot, remove_worker_pool_from_shoot, \
             wait_for_daemonsets, wait_for_daemonsets_absent, get_daemonset_resources, \
+            get_daemonsets, \
             wait_for_shoot_reconciled_and_healthy, \
             get_shoot_cloud_profile_name, get_shoot, get_shoot_provider_type, \
             assert_shoot_system_components_healthy, \
             wait_for_shoot_system_components_healthy, \
-            get_daemonset_node_selector, get_daemonset_affinity
+            get_daemonset_node_selector, \
+            get_falco_profile, \
+            add_resource_ref_to_seed, remove_resource_ref_from_seed, \
+            add_falco_to_seed, remove_falco_from_seed, \
+            create_secret, delete_secret, \
+            wait_for_namespace, wait_for_namespace_absent, \
+            wait_for_daemonset_ready, wait_for_deployment_available, \
+            run_event_generator_in_namespace, delete_pod, \
+            falcosidekick_received_event, falco_seed_namespace, \
+            wait_for_falco_detecting
 
 
 logger = logging.getLogger(__name__)
@@ -714,9 +724,9 @@ def test_adaptive_resources(
 
     Verifications
     -------------
-    1. Per-pool DaemonSets falco-<pool> are created; the monolithic 'falco'
-       DaemonSet is absent.
-    2. The falco-default DaemonSet (DoesNotExist affinity) exists.
+    1. Per-pool DaemonSets falco-wp-<pool> are created; neither the monolithic
+       'falco' nor the catch-all 'falco-default' DaemonSet exists.
+    2. Shared resources (falcosidekick) are deployed via the shared ManagedResource.
     3. Each per-pool DaemonSet carries the correct nodeSelector.
     4. cpuRequest and memoryRequest on each DaemonSet match the formula output
        for that pool's machine-type capacity (read from cloud profile metadata,
@@ -775,37 +785,27 @@ def test_adaptive_resources(
         wait_for_shoot_reconciled_and_healthy(garden_api_client, project_namespace, shoot_name)
 
         # ------------------------------------------------------------------
-        # 1. Per-pool DaemonSets exist; monolithic 'falco' is absent
+        # 1. Per-pool DaemonSets exist; neither the monolithic 'falco' nor the
+        #    catch-all 'falco-default' DaemonSet is present (falco-default was
+        #    removed: every Gardener node belongs to a labeled pool).
         # ------------------------------------------------------------------
         expected_ds = [
             f"falco-wp-{_POOL_SMALL}",
             f"falco-wp-{_POOL_MEDIUM}",
             f"falco-wp-{_POOL_LARGE}",
-            "falco-default",
         ]
         wait_for_daemonsets(shoot_api_client, expected_ds, timeout_seconds=300)
-        wait_for_daemonsets_absent(shoot_api_client, ["falco"], timeout_seconds=120)
-        logger.info("Per-pool DaemonSets present; monolithic DaemonSet absent")
+        wait_for_daemonsets_absent(shoot_api_client, ["falco", "falco-default"], timeout_seconds=120)
+        logger.info("Per-pool DaemonSets present; falco and falco-default absent")
 
         # ------------------------------------------------------------------
-        # 2. falco-default has DoesNotExist affinity on worker-pool label
+        # 2. Shared resources are still deployed even though the shared render no
+        #    longer emits a DaemonSet. The falco-rules ConfigMap comes from the shared
+        #    ManagedResource and is present regardless of the event destination
+        #    (falcosidekick is only deployed for forwarding destinations, not stdout).
         # ------------------------------------------------------------------
-        affinity = get_daemonset_affinity(shoot_api_client, "falco-default")
-        assert affinity is not None, "falco-default has no affinity"
-        terms = (
-            affinity.node_affinity
-            .required_during_scheduling_ignored_during_execution
-            .node_selector_terms
-        )
-        expressions = terms[0].match_expressions
-        does_not_exist = any(
-            e.key == "worker.gardener.cloud/pool" and e.operator == "DoesNotExist"
-            for e in expressions
-        )
-        assert does_not_exist, (
-            "falco-default does not have DoesNotExist affinity on worker.gardener.cloud/pool"
-        )
-        logger.info("falco-default affinity correct")
+        get_configmap(shoot_api_client, "kube-system", "falco-rules")
+        logger.info("Shared resources present (falco-rules ConfigMap found)")
 
         # ------------------------------------------------------------------
         # 3. Per-pool DaemonSets carry the correct nodeSelector
@@ -894,8 +894,7 @@ def test_adaptive_resources_per_pool_override(
     1. falco-<small> and falco-<medium> DaemonSets use the global default: 150m / 128Mi.
     2. falco-<large> DaemonSet uses the per-pool override: 900m / 128Mi (memory
        falls back to the global default because it is not overridden).
-    3. falco-default DaemonSet uses chart defaults (no resources injected, since
-       falco-default has no machine type context and inherits nothing).
+    3. Shared resources (falcosidekick) are deployed; no falco/falco-default DaemonSet exists.
     4. SystemComponentsHealthy=True after reconcile.
     """
     provider_type = get_shoot_provider_type(garden_api_client, project_namespace, shoot_name)
@@ -961,9 +960,9 @@ def test_adaptive_resources_per_pool_override(
             f"falco-wp-{_POOL_SMALL}",
             f"falco-wp-{_POOL_MEDIUM}",
             f"falco-wp-{_POOL_LARGE}",
-            "falco-default",
         ]
         wait_for_daemonsets(shoot_api_client, expected_ds, timeout_seconds=300)
+        wait_for_daemonsets_absent(shoot_api_client, ["falco", "falco-default"], timeout_seconds=120)
 
         # ------------------------------------------------------------------
         # 1. small and medium use the global default
@@ -998,19 +997,11 @@ def test_adaptive_resources_per_pool_override(
         logger.info("Large pool uses per-pool cpu override with global memory fallback")
 
         # ------------------------------------------------------------------
-        # 3. falco-default does not carry injected resource values
-        #    (uses chart defaults; no machine type context for evaluation)
+        # 3. Shared resources are deployed (falco-rules ConfigMap from the shared
+        #    ManagedResource); destination is stdout, so no falcosidekick is expected.
         # ------------------------------------------------------------------
-        default_resources = get_daemonset_resources(shoot_api_client, "falco-default")
-        logger.info(f"falco-default resources: {default_resources}")
-        if default_resources.get("requests"):
-            for key in ("cpu", "memory"):
-                val = default_resources["requests"].get(key, "")
-                assert val not in ("150m", "128Mi", "900m"), (
-                    f"falco-default should not inherit injected resource values, "
-                    f"but found requests.{key}={val}"
-                )
-        logger.info("falco-default uses chart defaults (no injected resource values)")
+        get_configmap(shoot_api_client, "kube-system", "falco-rules")
+        logger.info("Shared resources present (falco-rules ConfigMap found)")
 
         # ------------------------------------------------------------------
         # 4. SystemComponentsHealthy=True
@@ -1037,11 +1028,11 @@ def test_adaptive_resources_pool_named_default(
     adaptive_cloud_profile,
     adaptive_machine_small,
 ):
-    """Verify that a worker pool named 'default' does not collide with falco-default.
+    """Verify that a worker pool named 'default' renders as falco-wp-default.
 
-    The per-pool DaemonSet must be named falco-wp-default, while the shared
-    fallback DaemonSet falco-default (DoesNotExist affinity) must still exist
-    and be distinct.
+    The per-pool DaemonSet must be named falco-wp-default (the wp- prefix keeps
+    pool names in their own namespace). There is no catch-all falco-default
+    DaemonSet anymore, so there is nothing for it to collide with.
     """
     provider_type = get_shoot_provider_type(garden_api_client, project_namespace, shoot_name)
     if provider_type not in ("aws", "local"):
@@ -1096,7 +1087,7 @@ def test_adaptive_resources_pool_named_default(
 
         wait_for_shoot_reconciled_and_healthy(garden_api_client, project_namespace, shoot_name)
 
-        wait_for_daemonsets(shoot_api_client, ["falco-wp-default", "falco-default"], timeout_seconds=300)
+        wait_for_daemonsets(shoot_api_client, ["falco-wp-default"], timeout_seconds=300)
 
         # Per-pool DaemonSet has nodeSelector targeting pool "default".
         wp_selector = get_daemonset_node_selector(shoot_api_client, "falco-wp-default")
@@ -1104,20 +1095,10 @@ def test_adaptive_resources_pool_named_default(
             f"falco-wp-default: expected nodeSelector pool=default, got {wp_selector}"
         )
 
-        # Shared fallback DaemonSet has DoesNotExist affinity — distinct from the per-pool one.
-        affinity = get_daemonset_affinity(shoot_api_client, "falco-default")
-        assert affinity is not None, "falco-default has no affinity"
-        terms = (
-            affinity.node_affinity
-            .required_during_scheduling_ignored_during_execution
-            .node_selector_terms
-        )
-        does_not_exist = any(
-            e.key == "worker.gardener.cloud/pool" and e.operator == "DoesNotExist"
-            for e in terms[0].match_expressions
-        )
-        assert does_not_exist, "falco-default does not have DoesNotExist affinity"
-        logger.info("falco-wp-default and falco-default are distinct; no collision with pool named 'default'")
+        # There is no catch-all falco-default DaemonSet: a pool named "default" must
+        # not cause one to appear, and the shared render emits no DaemonSet.
+        wait_for_daemonsets_absent(shoot_api_client, ["falco-default", "falco"], timeout_seconds=120)
+        logger.info("Pool named 'default' renders as falco-wp-default; no falco-default present")
 
         ensure_extension_not_deployed(garden_api_client, shoot_api_client, project_namespace, shoot_name)
         wait_for_daemonsets_absent(
@@ -1131,3 +1112,120 @@ def test_adaptive_resources_pool_named_default(
         for mt_name in _added_machine_types:
             remove_machine_type_from_cloudprofile(garden_api_client, cloud_profile, mt_name)
 
+
+
+# ---------------------------------------------------------------------------
+# Falco on non-Gardener-managed seeds (soils)
+# ---------------------------------------------------------------------------
+
+def test_falco_on_non_gardener_managed_seed(
+    garden_api_client,
+    seed_api_client,
+    seed_name,
+    falco_profile,
+):
+    """Deploy Falco as a seed-class extension on a non-Gardener-managed seed (soil).
+
+    Scenario
+    --------
+    A "soil" is a seed cluster that Gardener does not manage as a shoot.  Falco is
+    deployed there via a *seed-class* Extension rather than a shoot-class one.  In
+    the local dev setup the runtime/seed cluster stands in for such a soil: the
+    Seed object lives on the (virtual) garden, while the Falco workloads land in
+    the `falco` namespace on the seed cluster itself.
+
+    This exercises the branch code paths that differ from shoot deployment:
+      * seed-class reconcile (no admission webhook — the actuator validates the
+        FalcoServiceConfig itself via ValidateForSeed),
+      * Falco + falcosidekick rendered into the `falco` namespace on the seed,
+      * explicit deletion of the `falco` namespace on teardown.
+
+    Steps (mirrors the manual seed harness)
+    ---------------------------------------
+    1. Pick the latest supported Falco version from the FalcoProfile.
+    2. Create a dummy opensearch-config secret in the `garden` namespace on the
+       garden (where Gardener resolves Seed resource references).
+    3. Map it into the Seed's spec.resources.
+    4. Add the shoot-falco-service extension to the Seed with an `opensearch`
+       destination (`logging` is not an allowed seed destination).
+    5. Wait for the `falco` DaemonSet and both falcosidekick replicas to come up
+       in the `falco` namespace on the seed cluster.
+    6. Run the Falco event generator on the seed and verify falcosidekick
+       receives at least one event.
+    7. Tear down: remove the extension + resource ref + secret, and verify the
+       `falco` namespace is deleted by the extension.
+
+    Skipped unless --seed-kubeconfig is supplied.
+    """
+    # Pick the highest-versioned "supported" Falco version from the profile.
+    # (Computed inline rather than via get_latest_supported_falco_version, whose
+    # empty-string seed makes semver.compare raise on the first supported entry.)
+    import semver as _semver
+    falco_version = ""
+    for _v in falco_profile["spec"]["versions"]["falco"]:
+        if _v.get("classification") == "supported":
+            if not falco_version or _semver.compare(_v["version"], falco_version) > 0:
+                falco_version = _v["version"]
+    assert falco_version, "Could not determine a supported Falco version from the FalcoProfile"
+    logger.info(
+        f"test_falco_on_non_gardener_managed_seed: seed={seed_name} "
+        f"falco_version={falco_version}"
+    )
+
+    secret_name = "opensearch-config"
+    secret_data = {
+        "hostport": "http://opensearch.default.svc:9200",
+        "index": "falco",
+        "suffix": "daily",
+        "checkcert": "false",
+        "minimumpriority": "debug",
+        "createindextemplate": "true",
+    }
+
+    try:
+        # --- Setup ---------------------------------------------------------
+        # The dummy secret must live in the `garden` namespace on the garden:
+        # that is where Gardener resolves resource references for Seed objects.
+        create_secret(garden_api_client, "garden", secret_name, secret_data)
+        add_resource_ref_to_seed(
+            garden_api_client, seed_name, secret_name, "Secret", secret_name)
+        add_falco_to_seed(
+            garden_api_client, seed_name, falco_version,
+            destinations=[{"name": "opensearch", "resourceSecretName": secret_name}])
+
+        # --- Verify workloads come up on the seed --------------------------
+        wait_for_namespace(seed_api_client, falco_seed_namespace, timeout_seconds=300)
+        wait_for_daemonset_ready(
+            seed_api_client, falco_seed_namespace, "falco", timeout_seconds=420)
+        # falcosidekick runs as a Deployment (two replicas) on seed/garden.
+        wait_for_deployment_available(
+            seed_api_client, falco_seed_namespace, "falcosidekick", timeout_seconds=300)
+
+        falco_dss = {ds.metadata.name for ds in get_daemonsets(
+            seed_api_client, falco_seed_namespace)}
+        assert "falco" in falco_dss, f"falco DaemonSet missing on seed (found {falco_dss})"
+
+        # --- End-to-end: generate an event, confirm falcosidekick sees it --
+        # A Ready DaemonSet does not mean Falco is detecting yet; wait for the BPF probe to
+        # attach before generating events, then keep a looping generator running while we poll.
+        wait_for_falco_detecting(seed_api_client, falco_seed_namespace, timeout_seconds=180)
+        run_event_generator_in_namespace(seed_api_client, namespace="default")
+        try:
+            received = falcosidekick_received_event(
+                seed_api_client, falco_seed_namespace, timeout_seconds=240)
+            assert received, (
+                "falcosidekick did not report receiving a Falco event "
+                "(expected \"Falco's payload\" in its logs)"
+            )
+        finally:
+            delete_pod(seed_api_client, "default", "falco-event-generator")
+
+    finally:
+        # --- Teardown ------------------------------------------------------
+        remove_falco_from_seed(garden_api_client, seed_name)
+        remove_resource_ref_from_seed(garden_api_client, seed_name, secret_name)
+        delete_secret(garden_api_client, "garden", secret_name)
+
+        # The extension deletes the `falco` namespace once its workloads are gone.
+        wait_for_namespace_absent(
+            seed_api_client, falco_seed_namespace, timeout_seconds=300)

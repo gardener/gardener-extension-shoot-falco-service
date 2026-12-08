@@ -35,6 +35,27 @@ def pytest_addoption(parser):
     )
 
     # ---------------------------------------------------------------------------
+    # Seed-class ("Falco on non-Gardener-managed seeds / soils") test options
+    # ---------------------------------------------------------------------------
+    # The seed-class test deploys the Falco extension onto a Seed ("soil") rather
+    # than a shoot.  It needs a kubeconfig for the seed/runtime cluster where the
+    # Falco workloads land, plus the name of the Seed object on the virtual garden.
+    # Both are optional: when --seed-kubeconfig is not given the seed-class test
+    # is skipped, so the existing shoot-only invocation keeps working unchanged.
+    parser.addoption(
+        "--seed-kubeconfig",
+        action="store",
+        default=None,
+        help="Location of the seed/runtime cluster kubeconfig (enables the seed-class test)",
+    )
+    parser.addoption(
+        "--seed-name",
+        action="store",
+        default="local",
+        help="Name of the Seed object on the garden to deploy Falco onto (default: local)",
+    )
+
+    # ---------------------------------------------------------------------------
     # AdaptiveResources test options
     # ---------------------------------------------------------------------------
     # Three worker pools with different memory tiers are added temporarily.
@@ -180,3 +201,31 @@ def adaptive_machine_medium(pytestconfig):
 @pytest.fixture(scope="session")
 def adaptive_machine_large(pytestconfig):
     return pytestconfig.getoption("--adaptive-machine-large")
+
+
+@pytest.fixture(scope="session")
+def seed_kubeconfig(pytestconfig):
+    """Path to the seed/runtime cluster kubeconfig, or None if not provided.
+
+    When None, seed-class tests skip themselves rather than failing.
+    """
+    path = pytestconfig.getoption("--seed-kubeconfig")
+    if path and not os.path.exists(path):
+        pytest.exit(f"seed-kubeconfig file does not exist: {path}", 1)
+    return path
+
+
+@pytest.fixture(scope="session")
+def seed_name(pytestconfig):
+    return pytestconfig.getoption("--seed-name")
+
+
+@pytest.fixture(scope="session")
+def seed_api_client(seed_kubeconfig):
+    """API client for the seed/runtime cluster where Falco workloads land.
+
+    Skips the test when --seed-kubeconfig was not supplied.
+    """
+    if not seed_kubeconfig:
+        pytest.skip("--seed-kubeconfig not provided; skipping seed-class test")
+    return config.new_client_from_config(config_file=seed_kubeconfig)
