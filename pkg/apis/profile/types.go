@@ -34,12 +34,14 @@ type Versions struct {
 	Falco         []FalcoVersion
 	Falcosidekick []FalcosidekickVersion
 	Falcoctl      []FalcoctlVersion
+	Talon         []TalonVersion
 }
 
 type Images struct {
 	Falco         []ImageSpec
 	Falcosidekick []ImageSpec
 	Falcoctl      []ImageSpec
+	Talon         []ImageSpec
 }
 
 type FalcoVersion struct {
@@ -56,6 +58,12 @@ type FalcosidekickVersion struct {
 }
 
 type FalcoctlVersion struct {
+	Classification string
+	ExpirationDate *string
+	Version        string
+}
+
+type TalonVersion struct {
 	Classification string
 	ExpirationDate *string
 	Version        string
@@ -106,5 +114,17 @@ func (v FalcoctlVersion) GetClassification() string {
 }
 
 func (v FalcoctlVersion) GetExpirationDate() *string {
+	return v.ExpirationDate
+}
+
+func (v TalonVersion) GetVersion() string {
+	return v.Version
+}
+
+func (v TalonVersion) GetClassification() string {
+	return v.Classification
+}
+
+func (v TalonVersion) GetExpirationDate() *string {
 	return v.ExpirationDate
 }

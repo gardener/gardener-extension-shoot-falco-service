@@ -39,6 +39,14 @@ type FalcoCertificates struct {
 	ClientCert *x509.Certificate
 }
 
+// TalonCertificates holds the server cert/key for Talon (signed by the Falcosidekick server CA)
+// and the CA cert that Falcosidekick must trust when connecting to Talon.
+type TalonCertificates struct {
+	ServerKey  *rsa.PrivateKey
+	ServerCert *x509.Certificate
+	CaCert     *x509.Certificate
+}
+
 func generateCACertificate(commonName string, customLifetime time.Duration) (*rsa.PrivateKey, *x509.Certificate, error) {
 
 	key, err := GeneratePrivateKey()
@@ -223,6 +231,62 @@ func GenerateKeysAndCerts(cas *FalcoCas, namespace string, lifetime time.Duratio
 	}
 	certs.ClientCert = clientCrt
 	return &certs, nil
+}
+
+// GenerateTalonCerts generates a server cert for the Talon service, signed by the Falcosidekick
+// server CA. This allows Falcosidekick to verify Talon's identity when calling the webhook.
+func GenerateTalonCerts(cas *FalcoCas, namespace string, lifetime time.Duration) (*TalonCertificates, error) {
+	serverKey, err := GeneratePrivateKey()
+	if err != nil {
+		return nil, err
+	}
+
+	serial, err := rand.Int(rand.Reader, serialNumberLimit)
+	if err != nil {
+		return nil, err
+	}
+
+	notAfter := time.Now().Add(lifetime)
+	if cas.ServerCaCert.NotAfter.Before(notAfter) {
+		notAfter = cas.ServerCaCert.NotAfter
+	}
+
+	talonDNS := []string{
+		"talon",
+		"talon." + namespace,
+		"talon." + namespace + ".svc",
+		"talon." + namespace + ".svc.cluster.local",
+	}
+
+	certTemplate := x509.Certificate{
+		SerialNumber: serial,
+		Subject: pkix.Name{
+			CommonName: "talon." + namespace + ".svc.cluster.local",
+		},
+		SignatureAlgorithm:    x509.SHA384WithRSA,
+		NotBefore:             time.Now(),
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+		DNSNames:              talonDNS,
+	}
+
+	der, err := x509.CreateCertificate(rand.Reader, &certTemplate, cas.ServerCaCert, serverKey.Public(), cas.ServerCaKey)
+	if err != nil {
+		return nil, err
+	}
+	serverCert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+
+	return &TalonCertificates{
+		ServerKey:  serverKey,
+		ServerCert: serverCert,
+		CaCert:     cas.ServerCaCert,
+	}, nil
 }
 
 func DecodePrivateKey(key []byte) (*rsa.PrivateKey, error) {

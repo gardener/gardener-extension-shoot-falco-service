@@ -43,6 +43,26 @@ type FalcoServiceConfig struct {
 	Rules *Rules `json:"rules,omitempty"`
 
 	Destinations []Destination `json:"destinations,omitempty"`
+
+	// Talon configures Falco Talon, the automated response engine.
+	// +optional
+	Talon *TalonConfig `json:"talon,omitempty"`
+}
+
+// TalonConfig holds the configuration for Falco Talon.
+type TalonConfig struct {
+	// Enabled activates the Talon deployment.
+	Enabled bool `json:"enabled"`
+
+	// Rules references a shoot resource (ConfigMap) containing the Talon rules YAML.
+	// Required when Enabled is true. The ConfigMap must be listed under spec.resources.
+	Rules *TalonRulesRef `json:"rules,omitempty"`
+}
+
+// TalonRulesRef references a named entry in shoot.spec.resources.
+type TalonRulesRef struct {
+	// ResourceName is the name of the entry in spec.resources of the shoot.
+	ResourceName string `json:"resourceName"`
 }
 
 type Destination struct {

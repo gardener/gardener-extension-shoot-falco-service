@@ -25,6 +25,7 @@ type ReconcileContext struct {
 	IsShootDeployment       bool
 	IsGardenDeployment      bool
 	FalcosidekickEnabled    bool
+	TalonEnabled            bool
 	Shoot                   *gardenerv1beta1.Shoot
 	Seed                    *gardenerv1beta1.Seed
 	CloudProfile            *gardenerv1beta1.CloudProfile

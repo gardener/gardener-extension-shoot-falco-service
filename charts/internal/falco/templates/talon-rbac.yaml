@@ -1,0 +1,52 @@
+{{- if not .Values.daemonSetOnly }}
+{{- if .Values.talon.enabled }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gardener-talon
+  namespace: {{ .Release.Namespace }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gardener-talon
+rules:
+  # Pod actions: kill (delete), exec, label
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  # Namespace labeling
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  # Node tainting/labeling
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch", "patch", "update"]
+  # Leader election
+  - apiGroups: ["coordination.k8s.io"]
+    resources: ["leases"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # NetworkPolicy actions (isolate namespace)
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list", "watch", "create", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gardener-talon
+subjects:
+  - kind: ServiceAccount
+    name: gardener-talon
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  kind: ClusterRole
+  name: gardener-talon
+  apiGroup: rbac.authorization.k8s.io
+{{- end }}
+{{- end }}

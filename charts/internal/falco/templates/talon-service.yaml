@@ -1,0 +1,25 @@
+{{- if not .Values.daemonSetOnly }}
+{{- if .Values.talon.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: talon
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: talon
+    helm.sh/chart: {{ include "falco.chart" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: talon
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 2803
+      targetPort: http
+      protocol: TCP
+{{- end }}
+{{- end }}

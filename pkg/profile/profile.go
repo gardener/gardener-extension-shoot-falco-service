@@ -48,9 +48,11 @@ type FalcoProfileManager struct {
 	falcoImages           map[string]Image
 	falcosidekickImages   map[string]Image
 	falcoctlImages        map[string]Image
+	talonImages           map[string]Image
 	falcoVersions         map[string]FalcoVersion
 	falcosidekickVersions map[string]Version
 	falcoctlVersions      map[string]Version
+	talonVersions         map[string]Version
 	mutex                 sync.Mutex
 	logger                logr.Logger
 }
@@ -65,9 +67,11 @@ func NewFalcoProfileManager(client *dynamic.DynamicClient) *FalcoProfileManager 
 		falcoImages:           make(map[string]Image),
 		falcosidekickImages:   make(map[string]Image),
 		falcoctlImages:        make(map[string]Image),
+		talonImages:           make(map[string]Image),
 		falcoVersions:         make(map[string]FalcoVersion),
 		falcosidekickVersions: make(map[string]Version),
 		falcoctlVersions:      make(map[string]Version),
+		talonVersions:         make(map[string]Version),
 		mutex:                 sync.Mutex{},
 		logger:                lg,
 	}
@@ -84,6 +88,8 @@ func GetDummyFalcoProfileManager(falcoVersions *map[string]FalcoVersion, falcoIm
 		falcosidekickImages:   *falcosidekickImages,
 		falcoctlVersions:      *falcoCtlVersions,
 		falcoctlImages:        *falcoCtlImages,
+		talonVersions:         make(map[string]Version),
+		talonImages:           make(map[string]Image),
 	}
 	return FalcoProfileManagerInstance
 }
@@ -102,6 +108,8 @@ func NewFalcoProfileManagerFromFalcoProfile(profileYAML []byte) (*FalcoProfileMa
 	falcosidekickImages := make(map[string]Image)
 	falcoctlVersions := make(map[string]Version)
 	falcoctlImages := make(map[string]Image)
+	talonVersions := make(map[string]Version)
+	talonImages := make(map[string]Image)
 
 	for _, v := range fp.Spec.Versions.Falco {
 		falcoVersions[v.Version] = FalcoVersion{
@@ -134,12 +142,25 @@ func NewFalcoProfileManagerFromFalcoProfile(profileYAML []byte) (*FalcoProfileMa
 	for _, img := range fp.Spec.Images.Falcoctl {
 		falcoctlImages[img.Version] = Image{Repository: img.Repository, Tag: img.Tag, Version: img.Version}
 	}
+	for _, v := range fp.Spec.Versions.Talon {
+		talonVersions[v.Version] = Version{
+			Classification: v.Classification,
+			ExpirationDate: getExpirationDateFromString(v.ExpirationDate),
+			Version:        v.Version,
+		}
+	}
+	for _, img := range fp.Spec.Images.Talon {
+		talonImages[img.Version] = Image{Repository: img.Repository, Tag: img.Tag, Version: img.Version}
+	}
 
-	return GetDummyFalcoProfileManager(
+	mgr := GetDummyFalcoProfileManager(
 		&falcoVersions, &falcoImages,
 		&falcosidekickVersions, &falcosidekickImages,
 		&falcoctlVersions, &falcoctlImages,
-	), nil
+	)
+	mgr.talonVersions = talonVersions
+	mgr.talonImages = talonImages
+	return mgr, nil
 }
 
 func (p *FalcoProfileManager) StartWatch() {
@@ -228,9 +249,11 @@ func (p *FalcoProfileManager) rebuild() {
 	clear(p.falcoImages)
 	clear(p.falcosidekickImages)
 	clear(p.falcoctlImages)
+	clear(p.talonImages)
 	clear(p.falcoVersions)
 	clear(p.falcosidekickVersions)
 	clear(p.falcoctlVersions)
+	clear(p.talonVersions)
 	for _, profile := range p.falcoProfiles {
 		for _, q := range profile.Spec.Images.Falco {
 			im := Image{
@@ -284,6 +307,24 @@ func (p *FalcoProfileManager) rebuild() {
 				Version:        q.Version,
 			}
 			p.falcoctlVersions[q.Version] = v
+		}
+		for _, q := range profile.Spec.Images.Talon {
+			im := Image{
+				Repository: q.Repository,
+				Tag:        q.Tag,
+				Version:    q.Version,
+			}
+			p.talonImages[q.Version] = im
+		}
+		for _, q := range profile.Spec.Versions.Talon {
+			v := Version{
+				Classification: q.Classification,
+				ExpirationDate: getExpirationDate(q),
+				Version:        q.Version,
+			}
+			if existing, ok := p.talonVersions[q.Version]; !ok || classificationRank(q.Classification) > classificationRank(existing.Classification) {
+				p.talonVersions[q.Version] = v
+			}
 		}
 	}
 }
@@ -373,6 +414,30 @@ func (p *FalcoProfileManager) GetFalcoctlImage(version string) *Image {
 		Version:    i.Version,
 	}
 
+}
+
+func (p *FalcoProfileManager) GetTalonVersions() *map[string]Version {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	versionsCopy := make(map[string]Version, len(p.talonVersions))
+	for k, v := range p.talonVersions {
+		versionsCopy[k] = v
+	}
+	return &versionsCopy
+}
+
+func (p *FalcoProfileManager) GetTalonImage(version string) *Image {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	i, ok := p.talonImages[version]
+	if !ok {
+		return nil
+	}
+	return &Image{
+		Repository: i.Repository,
+		Tag:        i.Tag,
+		Version:    i.Version,
+	}
 }
 
 func decodeEvent(obj runtime.Object) (*v1alpha1.FalcoProfile, error) {

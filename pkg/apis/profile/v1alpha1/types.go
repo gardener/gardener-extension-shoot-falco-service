@@ -36,12 +36,14 @@ type Versions struct {
 	Falco         []FalcoVersion         `json:"falco"`
 	Falcosidekick []FalcosidekickVersion `json:"falcosidekick"`
 	Falcoctl      []FalcoctlVersion      `json:"falcoctl"`
+	Talon         []TalonVersion         `json:"talon,omitempty"`
 }
 
 type Images struct {
 	Falco         []ImageSpec `json:"falco"`
 	Falcosidekick []ImageSpec `json:"falcosidekick"`
 	Falcoctl      []ImageSpec `json:"falcoctl"`
+	Talon         []ImageSpec `json:"talon,omitempty"`
 }
 
 type FalcoVersion struct {
@@ -58,6 +60,12 @@ type FalcosidekickVersion struct {
 }
 
 type FalcoctlVersion struct {
+	Classification string  `json:"classification"`
+	ExpirationDate *string `json:"expirationDate,omitempty"`
+	Version        string  `json:"version"`
+}
+
+type TalonVersion struct {
 	Classification string  `json:"classification"`
 	ExpirationDate *string `json:"expirationDate,omitempty"`
 	Version        string  `json:"version"`
@@ -108,5 +116,17 @@ func (v FalcoctlVersion) GetClassification() string {
 }
 
 func (v FalcoctlVersion) GetExpirationDate() *string {
+	return v.ExpirationDate
+}
+
+func (v TalonVersion) GetVersion() string {
+	return v.Version
+}
+
+func (v TalonVersion) GetClassification() string {
+	return v.Classification
+}
+
+func (v TalonVersion) GetExpirationDate() *string {
 	return v.ExpirationDate
 }

@@ -361,6 +361,17 @@ string
 <p></p>
 </td>
 </tr>
+<tr>
+<td>
+<code>talon</code></br>
+<em>
+<a href="#imagespec">ImageSpec</a> array
+</em>
+</td>
+<td>
+<p></p>
+</td>
+</tr>
 
 </tbody>
 </table>
@@ -403,6 +414,65 @@ string
 <code>images</code></br>
 <em>
 <a href="#images">Images</a>
+</em>
+</td>
+<td>
+<p></p>
+</td>
+</tr>
+
+</tbody>
+</table>
+
+
+<h3 id="talonversion">TalonVersion
+</h3>
+
+
+<p>
+(<em>Appears on:</em><a href="#versions">Versions</a>)
+</p>
+
+<p>
+
+</p>
+
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+<td>
+<code>classification</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p></p>
+</td>
+</tr>
+<tr>
+<td>
+<code>expirationDate</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p></p>
+</td>
+</tr>
+<tr>
+<td>
+<code>version</code></br>
+<em>
+string
 </em>
 </td>
 <td>
@@ -472,6 +542,17 @@ string
 <code>falcoctl</code></br>
 <em>
 <a href="#falcoctlversion">FalcoctlVersion</a> array
+</em>
+</td>
+<td>
+<p></p>
+</td>
+</tr>
+<tr>
+<td>
+<code>talon</code></br>
+<em>
+<a href="#talonversion">TalonVersion</a> array
 </em>
 </td>
 <td>

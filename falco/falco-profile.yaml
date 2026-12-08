@@ -21,6 +21,10 @@ spec:
     - repository: falcosecurity/falcosidekick
       tag: 2.35.1
       version: 2.35.1
+    talon:
+    - repository: issif/falco-talon
+      tag: 0.3.0
+      version: 0.3.0
   versions:
     falco:
     - classification: deprecated
@@ -40,3 +44,6 @@ spec:
     falcosidekick:
     - classification: supported
       version: 2.35.1
+    talon:
+    - classification: supported
+      version: 0.3.0

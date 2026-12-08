@@ -1,0 +1,44 @@
+{{- if not .Values.daemonSetOnly }}
+{{- if .Values.talon.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gardener.cloud--allow-to-talon
+  namespace: {{ .Release.Namespace }}
+spec:
+  egress:
+  - ports:
+    - port: 2803
+      protocol: TCP
+    to:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: talon
+  podSelector:
+    matchLabels:
+      networking.gardener.cloud/to-talon: allowed
+  policyTypes:
+  - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gardener.cloud--allow-to-talon-ingress
+  namespace: {{ .Release.Namespace }}
+spec:
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: falcosidekick
+    ports:
+    - port: 2803
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      networking.gardener.cloud/from-falcosidekick: allowed
+  policyTypes:
+  - Ingress
+{{- end }}
+{{- end }}

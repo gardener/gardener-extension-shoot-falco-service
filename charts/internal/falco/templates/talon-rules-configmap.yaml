@@ -1,0 +1,21 @@
+{{- if not .Values.daemonSetOnly }}
+{{- if .Values.talon.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: talon-rules
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: talon
+    helm.sh/chart: {{ include "falco.chart" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+data:
+  rules.yaml: |
+{{ .Values.talon.rules | indent 4 }}
+  config.yaml: |
+    listenAddress: "0.0.0.0"
+    listenPort: 2803
+{{- end }}
+{{- end }}

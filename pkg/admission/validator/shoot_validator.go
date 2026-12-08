@@ -185,6 +185,10 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 		allErrs = append(allErrs, err)
 	}
 
+	if err := verifyTalonConfig(falcoConf, shoot.Spec.Resources); err != nil {
+		allErrs = append(allErrs, err)
+	}
+
 	if len(allErrs) > 0 {
 		return errors.Join(allErrs...)
 	}
@@ -524,6 +528,55 @@ func verifySplunkDestination(splunkDest service.Destination, resources []core.Na
 	if !found {
 		return fmt.Errorf("splunk event destination config %s not found in resources", *splunkDest.ResourceSecretName)
 	}
+	return nil
+}
+
+// verifyTalonConfig validates the Talon configuration when it is enabled.
+func verifyTalonConfig(falcoConf *service.FalcoServiceConfig, resources []core.NamedResourceReference) error {
+	if falcoConf.Talon == nil || !falcoConf.Talon.Enabled {
+		return nil
+	}
+
+	// Rules are mandatory when Talon is enabled.
+	if falcoConf.Talon.Rules == nil || falcoConf.Talon.Rules.ResourceName == "" {
+		return fmt.Errorf("talon.rules.resourceName must be set when talon is enabled")
+	}
+
+	// The rules ConfigMap must be listed in shoot.spec.resources.
+	resourceName := falcoConf.Talon.Rules.ResourceName
+	found := false
+	for _, r := range resources {
+		if r.ResourceRef.Kind == "ConfigMap" && r.Name == resourceName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("talon rules ConfigMap %q not found in shoot spec.resources", resourceName)
+	}
+
+	// Talon uses the webhook output key; reject destinations that also use it.
+	for _, dest := range falcoConf.Destinations {
+		if !servicehelper.IsDestinationEnabled(dest) {
+			continue
+		}
+		if dest.Name == constants.FalcoEventDestinationCustom || dest.Name == constants.FalcoEventDestinationCentral {
+			return fmt.Errorf("talon cannot be enabled together with destination %q: both use the same Falcosidekick webhook output", dest.Name)
+		}
+	}
+
+	// Talon requires Falcosidekick, which requires at least one non-stdout destination.
+	hasFalcosidekickDest := false
+	for _, dest := range falcoConf.Destinations {
+		if servicehelper.IsDestinationEnabled(dest) && dest.Name != constants.FalcoEventDestinationStdout {
+			hasFalcosidekickDest = true
+			break
+		}
+	}
+	if !hasFalcosidekickDest {
+		return fmt.Errorf("talon requires at least one non-stdout destination to be enabled (Falcosidekick must be running)")
+	}
+
 	return nil
 }
 

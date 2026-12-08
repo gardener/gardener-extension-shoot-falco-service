@@ -399,11 +399,13 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 	}
 
 	var falcosidekickCerts map[string]string
+	var falcoCas *secrets.FalcoCas
 	if len(falcoOutputConfigs) > 0 {
 		cas, certs, err := c.getFalcoCertificates(ctx, log, reconcileCtx)
 		if err != nil {
 			return nil, err
 		}
+		falcoCas = cas
 
 		customFields := map[string]string{
 			"cluster_id": *reconcileCtx.ClusterIdentity,
@@ -512,6 +514,10 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 		falcoChartValues["falcocerts"] = falcosidekickCerts
 	}
 
+	if err := c.generateTalonValues(ctx, log, reconcileCtx, falcoChartValues, falcosidekickConfig, falcoCas); err != nil {
+		return nil, err
+	}
+
 	if falcoServiceConfig.NodeSelector != nil {
 		falcoChartValues["nodeSelector"] = *falcoServiceConfig.NodeSelector
 	}
@@ -592,6 +598,121 @@ func (c *ConfigBuilder) generateSidekickDefaultValues(
 		}
 	}
 	return sidekickValues
+}
+
+func (c *ConfigBuilder) getDefaultTalonVersion() (string, error) {
+	latestVersion := ""
+	for _, version := range *c.profile.GetTalonVersions() {
+		if version.Classification == "supported" {
+			if latestVersion == "" || semver.Compare("v"+version.Version, "v"+latestVersion) == 1 {
+				latestVersion = version.Version
+			}
+		}
+	}
+	if latestVersion != "" {
+		return latestVersion, nil
+	}
+	return "", fmt.Errorf("no supported Talon version found in FalcoProfile")
+}
+
+func (c *ConfigBuilder) generateTalonValues(ctx context.Context, log logr.Logger, reconcileCtx *utils.ReconcileContext, falcoChartValues map[string]any, falcosidekickConfig map[string]any, falcoCas *secrets.FalcoCas) error {
+	falcoServiceConfig := reconcileCtx.FalcoServiceConfig
+	if falcoServiceConfig.Talon == nil || !falcoServiceConfig.Talon.Enabled {
+		falcoChartValues["talon"] = map[string]any{"enabled": false}
+		return nil
+	}
+
+	talonVersion, err := c.getDefaultTalonVersion()
+	if err != nil {
+		return err
+	}
+
+	talonImage, err := c.getImageForVersion("talon", talonVersion)
+	if err != nil {
+		return err
+	}
+
+	// Load Talon rules from the seed-side ref-<configMapName> ConfigMap.
+	var talonRules string
+	if falcoServiceConfig.Talon.Rules != nil && falcoServiceConfig.Talon.Rules.ResourceName != "" {
+		rulesContent, err := c.loadTalonRules(ctx, log, reconcileCtx, falcoServiceConfig.Talon.Rules.ResourceName)
+		if err != nil {
+			return err
+		}
+		talonRules = rulesContent
+	}
+
+	// Generate Talon server cert (signed by the existing server CA so Falcosidekick can verify it).
+	var talonCertsValues map[string]string
+	if falcoCas != nil {
+		talonCerts, err := secrets.GenerateTalonCerts(falcoCas, reconcileCtx.Namespace, constants.DefaultCertificateLifetime)
+		if err != nil {
+			return fmt.Errorf("failed to generate talon certs: %w", err)
+		}
+		talonCertsValues = map[string]string{
+			"server_crt": string(secrets.EncodeCertificate(talonCerts.ServerCert)),
+			"server_key": string(secrets.EncodePrivateKey(talonCerts.ServerKey)),
+			"ca_crt":     string(secrets.EncodeCertificate(talonCerts.CaCert)),
+		}
+	}
+
+	// Inject Talon as the webhook output of Falcosidekick using mTLS.
+	if falcosidekickConfig["enabled"] == true {
+		talonWebhook := map[string]any{
+			"address":   fmt.Sprintf("http://%s.%s.svc.cluster.local:%d", constants.TalonServiceName, metav1.NamespaceSystem, constants.TalonServicePort),
+			"checkcert": false,
+			"mutualtls": false,
+		}
+		falcosidekickConfig["config"].(map[string]any)["webhook"] = talonWebhook
+	}
+
+	// Add pod label to allow Falcosidekick pods to reach Talon.
+	if reconcileCtx.IsShootDeployment {
+		if podLabels, ok := falcosidekickConfig["podLabels"].(map[string]string); ok {
+			podLabels["networking.gardener.cloud/to-talon"] = "allowed"
+		}
+	}
+
+	falcoChartValues["talon"] = map[string]any{
+		"enabled": true,
+		"image":   talonImage,
+		"rules":   talonRules,
+	}
+	if talonCertsValues != nil {
+		falcoChartValues["taloncerts"] = talonCertsValues
+	}
+	reconcileCtx.TalonEnabled = true
+
+	return nil
+}
+
+func (c *ConfigBuilder) loadTalonRules(ctx context.Context, log logr.Logger, reconcileCtx *utils.ReconcileContext, resourceName string) (string, error) {
+	// Find the ConfigMap name from the resource section (Gardener copies it to seed as ref-<configMapName>).
+	configMapName := ""
+	for _, r := range reconcileCtx.ResourceSection {
+		if r.ResourceRef.Kind == "ConfigMap" && r.ResourceRef.APIVersion == "v1" && r.Name == resourceName {
+			configMapName = r.ResourceRef.Name
+			break
+		}
+	}
+	if configMapName == "" {
+		return "", fmt.Errorf("talon rules resource %q not found in shoot spec.resources", resourceName)
+	}
+
+	refName := "ref-" + configMapName
+	cm := corev1.ConfigMap{}
+	if err := c.client.Get(ctx, client.ObjectKey{Namespace: reconcileCtx.Namespace, Name: refName}, &cm); err != nil {
+		return "", fmt.Errorf("failed to get talon rules ConfigMap %s: %w", refName, err)
+	}
+
+	// Concatenate all data values into a single YAML string.
+	var sb strings.Builder
+	for _, v := range cm.Data {
+		sb.WriteString(v)
+		sb.WriteString("\n")
+	}
+	log.V(6).Info("loaded talon rules", "namespace", reconcileCtx.Namespace, "configmap", refName)
+	return sb.String(), nil
 }
 
 func (c *ConfigBuilder) generatePreamble(falcoChartValues map[string]interface{}) error {
@@ -778,6 +899,8 @@ func (c *ConfigBuilder) getImageForVersion(name string, version string) (string,
 		image = c.profile.GetFalcosidekickImage(version)
 	case "falcoctl":
 		image = c.profile.GetFalcoctlImage(version)
+	case "talon":
+		image = c.profile.GetTalonImage(version)
 	default:
 		return "", fmt.Errorf("unknown image name %s", name)
 	}

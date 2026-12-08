@@ -519,6 +519,18 @@ map[string]string
 <p></p>
 </td>
 </tr>
+<tr>
+<td>
+<code>talon</code></br>
+<em>
+<a href="#talonconfig">TalonConfig</a>
+</em>
+</td>
+<td>
+<em>(Optional)</em>
+<p>Talon configures Falco Talon, the automated response engine.</p>
+</td>
+</tr>
 
 </tbody>
 </table>
@@ -837,6 +849,91 @@ string array
 </td>
 <td>
 <p></p>
+</td>
+</tr>
+
+</tbody>
+</table>
+
+
+<h3 id="talonconfig">TalonConfig
+</h3>
+
+
+<p>
+(<em>Appears on:</em><a href="#falcoserviceconfig">FalcoServiceConfig</a>)
+</p>
+
+<p>
+TalonConfig holds the configuration for Falco Talon.
+</p>
+
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+<td>
+<code>enabled</code></br>
+<em>
+boolean
+</em>
+</td>
+<td>
+<p>Enabled activates the Talon deployment.</p>
+</td>
+</tr>
+<tr>
+<td>
+<code>rules</code></br>
+<em>
+<a href="#talonrulesref">TalonRulesRef</a>
+</em>
+</td>
+<td>
+<p>Rules references a shoot resource (ConfigMap) containing the Talon rules YAML.<br />Required when Enabled is true. The ConfigMap must be listed under spec.resources.</p>
+</td>
+</tr>
+
+</tbody>
+</table>
+
+
+<h3 id="talonrulesref">TalonRulesRef
+</h3>
+
+
+<p>
+(<em>Appears on:</em><a href="#talonconfig">TalonConfig</a>)
+</p>
+
+<p>
+TalonRulesRef references a named entry in shoot.spec.resources.
+</p>
+
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Description</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+<td>
+<code>resourceName</code></br>
+<em>
+string
+</em>
+</td>
+<td>
+<p>ResourceName is the name of the entry in spec.resources of the shoot.</p>
 </td>
 </tr>
 
