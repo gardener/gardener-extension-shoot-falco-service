@@ -7,7 +7,7 @@ require (
 	github.com/expr-lang/expr v1.18.1
 	github.com/gardener/gardener v1.154.0
 	github.com/gardener/gardener/hack/tools v1.155.2
-	github.com/gardener/gardener/pkg/apis v1.154.0
+	github.com/gardener/gardener/pkg/apis v1.155.2
 	github.com/go-logr/logr v1.4.4
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/hashicorp/go-version v1.9.0
