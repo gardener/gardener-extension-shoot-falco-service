@@ -40,10 +40,6 @@ type FalcoWebhookOptions struct {
 	// if set to true, project namespace must be annotated with falco.gardener.cloud/enabled=true to
 	// deploy Falco in their shoot clusters
 	RestrictedUsage bool
-
-	// if set to true, project namespace must be annotated with falco.gardener.cloud/centralized-logging=true
-	// to use the Gardener manged centralized logging solution
-	RestrictedCentralizedLogging bool
 }
 
 var DefaultFalcoWebhookOptions = FalcoWebhookOptions{}
@@ -61,12 +57,10 @@ func (c *FalcoWebhookOptions) Completed() *FalcoWebhookOptions {
 // AddFlags implements Flagger.AddFlags.
 func (c *FalcoWebhookOptions) AddFlags(fs *pflag.FlagSet) {
 	fs.BoolVar(&c.RestrictedUsage, "restricted-usage", false, "if set to true, project namespaces must be annotated with falco.gardener.cloud/enabled=true to deploy Falco in their shoot clusters")
-	fs.BoolVar(&c.RestrictedCentralizedLogging, "restricted-centralized-logging", false, "if set to true, project namespaces must be annotated with falco.gardener.cloud/centralized-logging=true to use the Gardener manged centralized logging solution")
 }
 
 // Apply sets the values of this Config in the given config.ControllerConfiguration.
 func (c *FalcoWebhookOptions) Apply(config *FalcoWebhookOptions) {
-	config.RestrictedCentralizedLogging = c.RestrictedCentralizedLogging
 	config.RestrictedUsage = c.RestrictedUsage
 }
 
@@ -86,21 +80,19 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 	}
 
 	return &shoot{
-		client:                   mgr.GetClient(),
-		decoder:                  serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
-		restrictedUsage:          restrictedUsage,
-		restrictedCentralLogging: options.RestrictedCentralizedLogging,
-		globalDefaultKeys:        confighelper.GlobalDefaultKeyMap(globalDefaults),
+		client:            mgr.GetClient(),
+		decoder:           serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
+		restrictedUsage:   restrictedUsage,
+		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaults),
 	}
 }
 
 // shoot validates shoots
 type shoot struct {
-	client                   client.Reader
-	decoder                  runtime.Decoder
-	restrictedUsage          bool
-	restrictedCentralLogging bool
-	globalDefaultKeys        map[string]string
+	client            client.Reader
+	decoder           runtime.Decoder
+	restrictedUsage   bool
+	globalDefaultKeys map[string]string
 }
 
 // Validate implements extensionswebhook.Validator.Validate
@@ -150,20 +142,6 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 			} else if !ok {
 				return fmt.Errorf("namespace %s is not eligible for Falco extension", shoot.Namespace)
 			}
-		}
-	}
-
-	if s.restrictedCentralLogging && isCentralLoggingEnabled(falcoConf) {
-		if ok, err := s.verifyNamespaceEligibilityForCentralLogging(ctx, shoot.Namespace); err != nil {
-			return fmt.Errorf("failed to check namespace eligibility for central logging: %w", err)
-		} else if !ok {
-			return fmt.Errorf(
-				"namespace %s is not eligible for centralized logging. Set destination to %s, %s or %s",
-				shoot.Namespace,
-				constants.FalcoEventDestinationStdout,
-				constants.FalcoEventDestinationLogging,
-				constants.FalcoEventDestinationCustom,
-			)
 		}
 	}
 
@@ -834,12 +812,31 @@ func (s *shoot) extractFalcoConfigFromGarden(garden *operatorv1alpha1.Garden) (*
 	return nil, nil
 }
 
-func (s *shoot) verifyNamespaceEligibility(ctx context.Context, namespace string) (bool, error) {
-	return s.checkNamespaceAnnotation(ctx, namespace, constants.AlwaysEnabledNamespaces[:], constants.NamespaceEnableAnnotation)
+// DeprecatedDestinationWarnings returns user-facing admission warnings for any deprecated
+// event destinations (e.g. "central") referenced by the given object. The destinations are
+// accepted as no-ops; the warning tells the user they have no effect and should be removed.
+// It returns no warnings when the object has no Falco config or cannot be decoded, so it
+// never interferes with the actual validation result.
+func (s *shoot) DeprecatedDestinationWarnings(obj client.Object) []string {
+	falcoConf, err := s.extractFalcoConfig(obj)
+	if err != nil || falcoConf == nil {
+		return nil
+	}
+
+	var warnings []string
+	for _, dest := range falcoConf.Destinations {
+		if slices.Contains(constants.DeprecatedDestinations, dest.Name) {
+			warnings = append(warnings, fmt.Sprintf(
+				"the %q Falco event destination is deprecated and has no effect; no events are forwarded. Please remove it from the shoot's Falco configuration.",
+				dest.Name,
+			))
+		}
+	}
+	return warnings
 }
 
-func (s *shoot) verifyNamespaceEligibilityForCentralLogging(ctx context.Context, namespace string) (bool, error) {
-	return s.checkNamespaceAnnotation(ctx, namespace, constants.CentralLoggingAllowedNamespaces[:], constants.NamespaceCentralLoggingAnnotation)
+func (s *shoot) verifyNamespaceEligibility(ctx context.Context, namespace string) (bool, error) {
+	return s.checkNamespaceAnnotation(ctx, namespace, constants.AlwaysEnabledNamespaces[:], constants.NamespaceEnableAnnotation)
 }
 
 // checkNamespaceAnnotation checks if a namespace is in the alwaysAllowed list or has the given annotation set to true.
@@ -863,17 +860,6 @@ func (s *shoot) checkNamespaceAnnotation(ctx context.Context, namespace string, 
 		return false, nil
 	}
 	return enabled, nil
-}
-
-func isCentralLoggingEnabled(falcoConf *service.FalcoServiceConfig) bool {
-	if len(falcoConf.Destinations) > 0 {
-		for _, dest := range falcoConf.Destinations {
-			if dest.Name == constants.FalcoEventDestinationCentral {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // ValidateForGarden validates a FalcoServiceConfig in the context of a Garden object.
@@ -974,8 +960,8 @@ func falcoResourceValues(r *service.FalcoResources) map[string]string {
 // ValidateForShoot validates an (already extracted) FalcoServiceConfig for a shoot.
 // It is called inline from the lifecycle actuator so the config is still validated when no
 // admission webhook is deployed. It covers the config-correctness checks (version, rules,
-// destinations, resources) but NOT the admission-only policy checks (restricted usage /
-// centralized logging), which depend on admission options the controller does not have.
+// destinations, resources) but NOT the admission-only policy checks (restricted usage),
+// which depend on admission options the controller does not have.
 func ValidateForShoot(ctx context.Context, falcoConf *service.FalcoServiceConfig, resources []gardencorev1beta1.NamedResourceReference, globalDefaultDestinations []config.GlobalDefaultDestination) error {
 	s := &shoot{
 		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),

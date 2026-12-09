@@ -50,7 +50,6 @@ func init() {
 type ConfigBuilder struct {
 	client                     client.Client
 	config                     *config.Configuration
-	tokenIssuer                *secrets.TokenIssuer
 	clusterIdentityTokenIssuer *secrets.TokenIssuer
 	profile                    *profile.FalcoProfileManager
 }
@@ -69,11 +68,10 @@ type falcoOutputConfig struct {
 	value map[string]interface{}
 }
 
-func NewConfigBuilder(client client.Client, tokenIssuer *secrets.TokenIssuer, clusterIdentityTokenIssuer *secrets.TokenIssuer, config *config.Configuration, profile *profile.FalcoProfileManager) *ConfigBuilder {
+func NewConfigBuilder(client client.Client, clusterIdentityTokenIssuer *secrets.TokenIssuer, config *config.Configuration, profile *profile.FalcoProfileManager) *ConfigBuilder {
 	return &ConfigBuilder{
 		client:                     client,
 		config:                     config,
-		tokenIssuer:                tokenIssuer,
 		clusterIdentityTokenIssuer: clusterIdentityTokenIssuer,
 		profile:                    profile,
 	}
@@ -336,39 +334,6 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 			outputConfig := falcoOutputConfig{
 				key:   "splunk",
 				value: splunk,
-			}
-			falcoOutputConfigs = append(falcoOutputConfigs, outputConfig)
-
-		case constants.FalcoEventDestinationCentral:
-
-			if c.config.Falco.CentralStorage == nil {
-				return nil, fmt.Errorf("central storage is not configured")
-			} else {
-				if c.config.Falco.CentralStorage.URL == "" {
-					return nil, fmt.Errorf("central storage URL was not provided")
-				}
-				if c.config.Falco.CentralStorage.TokenIssuerPrivateKey == "" {
-					return nil, fmt.Errorf("central storage token issuer private key was not provided")
-				}
-			}
-
-			// Gardener managed event store
-			ingestorAddress := c.config.Falco.CentralStorage.URL
-
-			// Token is cached by the issuer and only refreshed when approaching expiry
-			token, _ := c.tokenIssuer.IssueToken(*reconcileCtx.ClusterIdentity)
-			customHeaders := map[string]string{
-				"Authorization": "Bearer " + token,
-			}
-
-			webhook := map[string]interface{}{
-				"address":       ingestorAddress,
-				"customheaders": customHeaders,
-				"checkcert":     true,
-			}
-			outputConfig := falcoOutputConfig{
-				key:   "webhook",
-				value: webhook,
 			}
 			falcoOutputConfigs = append(falcoOutputConfigs, outputConfig)
 

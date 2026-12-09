@@ -135,9 +135,10 @@ type Output struct {
 	//   scrape and process the event logs yourself.
 	// - "cluster": us the gardener logging stack to collect and store
 	//   Falco event logs. This is the default.
-	// - "central": use the Gardener central Falco event storage
 	// - "custom": push Falco events to a custom collector. This option
 	//   requires the custom webhook configuration.
+	// - "central": deprecated, accepted for backwards compatibility but ignored (no-op).
+	//   No events are forwarded; remove it from the configuration.
 	EventCollector *string
 
 	// Configuration for custom webhook. Default is empty

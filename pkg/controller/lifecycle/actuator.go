@@ -53,24 +53,6 @@ import (
 // NewActuator returns an actuator responsible for Extension resources.
 func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Actuator, error) {
 	setConfigDefaults(config)
-	var tokenIssuer *secrets.TokenIssuer = nil
-	if config.Falco.CentralStorage != nil && config.Falco.CentralStorage.Enabled {
-		if config.Falco.CentralStorage.TokenIssuerPrivateKey == "" {
-			return nil, fmt.Errorf("token issuer private key is required")
-		}
-
-		if config.Falco.CentralStorage.URL == "" {
-			return nil, fmt.Errorf("central storage URL is required")
-		}
-
-		var err error
-		if tokenIssuer, err = secrets.NewTokenIssuer(
-			config.Falco.CentralStorage.TokenIssuerPrivateKey,
-			config.Falco.CentralStorage.TokenLifetime,
-		); err != nil {
-			return nil, err
-		}
-	}
 
 	var clusterIdentityTokenIssuer *secrets.TokenIssuer
 	if config.Falco.ClusterIdentityToken != nil && config.Falco.ClusterIdentityToken.TokenIssuerPrivateKey != "" {
@@ -83,7 +65,7 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		}
 	}
 
-	configBuilder := values.NewConfigBuilder(mgr.GetClient(), tokenIssuer, clusterIdentityTokenIssuer, &config, profile.FalcoProfileManagerInstance)
+	configBuilder := values.NewConfigBuilder(mgr.GetClient(), clusterIdentityTokenIssuer, &config, profile.FalcoProfileManagerInstance)
 
 	gardenRESTConfig, err := kubernetes.RESTConfigFromKubeconfigFile(os.Getenv("GARDEN_KUBECONFIG"), kubernetes.AuthTokenFile)
 	if err != nil {
@@ -119,7 +101,6 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		decoder:                serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
 		serviceConfig:          config,
 		configBuilder:          configBuilder,
-		tokenIssuer:            tokenIssuer,
 		falcoProfileManger:     profile.FalcoProfileManagerInstance,
 		gardenClient:           dynamicGardenCluster,
 		runtimeClient:          dynamicRuntimeCluster,
@@ -155,15 +136,6 @@ func setConfigDefaults(config config.Configuration) {
 		}
 	}
 
-	if config.Falco.CentralStorage != nil {
-		if config.Falco.CentralStorage.TokenLifetime == nil {
-			config.Falco.CentralStorage.TokenLifetime =
-				&metav1.Duration{
-					Duration: constants.DefaultTokenLifetime,
-				}
-		}
-	}
-
 	if config.Falco.ClusterIdentityToken != nil {
 		if config.Falco.ClusterIdentityToken.TokenLifetime == nil {
 			config.Falco.ClusterIdentityToken.TokenLifetime =
@@ -180,7 +152,6 @@ type actuator struct {
 	decoder                runtime.Decoder
 	serviceConfig          config.Configuration
 	configBuilder          *values.ConfigBuilder
-	tokenIssuer            *secrets.TokenIssuer
 	falcoProfileManger     *profile.FalcoProfileManager
 	gardenClient           *dynamic.DynamicClient
 	runtimeClient          *dynamic.DynamicClient

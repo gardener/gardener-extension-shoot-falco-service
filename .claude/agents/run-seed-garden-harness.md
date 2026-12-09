@@ -294,7 +294,7 @@ kubectl --kubeconfig=$KUBECONFIG_SEED get ns falco
 ### Notes
 
 - **Seed re-fetch**: the actuator re-fetches the seed from the API on every reconcile, so `spec.resources` changes are picked up without restarting the extension.
-- **`opensearch` not `logging`**: `logging` is not in `AllowedDestinationsSeed`; use `opensearch` (or `stdout`, `custom`, `splunk`, `central`).
+- **`opensearch` not `logging`**: `logging` is not in `AllowedDestinationsSeed`; use `opensearch` (or `stdout`, `custom`, `splunk`).
 - **Secret namespace**: the dummy secret must be in the `garden` namespace of the virtual garden. Gardener resolves Seed resource references from there — `garden-local` and `seed-local` will not work.
 
 ## Garden Falco test harness
@@ -468,7 +468,7 @@ kubectl --kubeconfig=$KUBECONFIG_SEED get ns falco
 ### Notes
 
 - **Garden re-fetch**: the actuator re-fetches the Garden object on every reconcile via `utils.GetGarden()`, so `spec.resources` changes are picked up without restarting the extension.
-- **`opensearch` not `logging`**: `logging` is not in `AllowedDestinationsSeed`; use `opensearch` (or `stdout`, `custom`, `splunk`, `central`).
+- **`opensearch` not `logging`**: `logging` is not in `AllowedDestinationsSeed`; use `opensearch` (or `stdout`, `custom`, `splunk`).
 - **Secret location**: the dummy secret must be in the `garden` namespace on the **runtime cluster** — this is where `reconcileGardenRefSecrets` reads it and creates `ref-opensearch-config`. Do not put it on the virtual garden.
 - **No collision with seed harness**: you can have `--extension-classes=garden,seed` deployed; as long as the Seed object has no `shoot-falco-service` extension, no seed-class reconcile will run.
 

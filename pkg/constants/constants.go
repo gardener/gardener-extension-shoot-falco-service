@@ -66,18 +66,18 @@ const (
 
 	FalcoEventDestinationStdout     = "stdout"
 	FalcoEventDestinationLogging    = "logging"
-	FalcoEventDestinationCentral    = "central"
 	FalcoEventDestinationCustom     = "custom"
 	FalcoEventDestinationOpenSearch = "opensearch"
 	FalcoEventDestinationSplunk     = "splunk"
+	// FalcoEventDestinationCentral is deprecated and now a no-op; it is retained so that
+	// existing shoots that still reference it do not fail validation. No events are forwarded.
+	FalcoEventDestinationCentral = "central"
 
 	DefaultCALifetime   = time.Hour * 24 * 365 * 2
 	DefaultCARenewAfter = DefaultCALifetime - 60*24*time.Hour
 
 	DefaultCertificateLifetime   = time.Hour * 24 * 180
 	DefaultCertificateRenewAfter = DefaultCertificateLifetime - 30*24*time.Hour
-
-	DefaultTokenLifetime = time.Hour * 24 * 21
 
 	// DefaultSeedGardenPriorityClassName is the priority class used for Falco on seed/garden
 	// (runtime) clusters when no explicit priority class is configured.
@@ -93,7 +93,6 @@ const (
 	CustomRulesMaxSize = 1048576 // 1 << 20 == 1MiB
 
 	NamespaceEnableAnnotation         = "falco.gardener.cloud/enabled"
-	NamespaceCentralLoggingAnnotation = "falco.gardener.cloud/central-logging"
 	SkipDefaultDestinationsAnnotation = "falco.gardener.cloud/skip-default-destinations"
 
 	// limit the number of rule files with custom rules per config map
@@ -105,11 +104,14 @@ const (
 )
 
 var (
-	AlwaysEnabledNamespaces         = []string{"garden"}
-	CentralLoggingAllowedNamespaces = []string{"garden"}
-	AllowedDestinations             = []string{FalcoEventDestinationCentral, FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsSeed         = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
-	AllowedDestinationsGarden       = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AlwaysEnabledNamespaces   = []string{"garden"}
+	AllowedDestinations       = []string{FalcoEventDestinationCentral, FalcoEventDestinationLogging, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsSeed   = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+	AllowedDestinationsGarden = []string{FalcoEventDestinationCentral, FalcoEventDestinationStdout, FalcoEventDestinationCustom, FalcoEventDestinationOpenSearch, FalcoEventDestinationSplunk}
+
+	// DeprecatedDestinations are destination names that are still accepted for backwards
+	// compatibility but have no effect (no-op). They should be removed from shoot configurations.
+	DeprecatedDestinations = []string{FalcoEventDestinationCentral}
 
 	// Default Event logger if not specified in controller configuration
 	// (apis.Falco.DefaultEventDestination)
@@ -126,6 +128,5 @@ var (
 		FalcoEventDestinationCustom:     {"webhook"},
 		FalcoEventDestinationOpenSearch: {"elasticsearch"},
 		FalcoEventDestinationSplunk:     {"splunk"},
-		FalcoEventDestinationCentral:    {"webhook"},
 	}
 )
