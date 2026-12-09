@@ -79,8 +79,6 @@ const (
 	DefaultCertificateLifetime   = time.Hour * 24 * 180
 	DefaultCertificateRenewAfter = DefaultCertificateLifetime - 30*24*time.Hour
 
-	DefaultTokenLifetime = time.Hour * 24 * 21
-
 	// DefaultSeedGardenPriorityClassName is the priority class used for Falco on seed/garden
 	// (runtime) clusters when no explicit priority class is configured.
 	DefaultSeedGardenPriorityClassName = "gardener-system-900"

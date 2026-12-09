@@ -960,8 +960,8 @@ func falcoResourceValues(r *service.FalcoResources) map[string]string {
 // ValidateForShoot validates an (already extracted) FalcoServiceConfig for a shoot.
 // It is called inline from the lifecycle actuator so the config is still validated when no
 // admission webhook is deployed. It covers the config-correctness checks (version, rules,
-// destinations, resources) but NOT the admission-only policy checks (restricted usage /
-// centralized logging), which depend on admission options the controller does not have.
+// destinations, resources) but NOT the admission-only policy checks (restricted usage),
+// which depend on admission options the controller does not have.
 func ValidateForShoot(ctx context.Context, falcoConf *service.FalcoServiceConfig, resources []gardencorev1beta1.NamedResourceReference, globalDefaultDestinations []config.GlobalDefaultDestination) error {
 	s := &shoot{
 		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
