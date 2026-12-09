@@ -197,7 +197,7 @@ var _ = Describe("RenderPerPoolDaemonSets", func() {
 		Expect(userSelector).NotTo(HaveKey("worker.gardener.cloud/pool"))
 	})
 
-It("pool with unknown machine type skips resource injection without error", func() {
+	It("pool with unknown machine type skips resource injection without error", func() {
 		workers := []gardenerv1beta1.Worker{
 			{Name: "unknown-pool", Machine: gardenerv1beta1.Machine{Type: "unknown-type"}},
 		}
