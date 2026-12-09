@@ -201,7 +201,7 @@ extension-up: export EXTENSION_GARDENER_HACK_DIR = $(GARDENER_HACK_DIR)
 extension-up: $(SKAFFOLD) $(HELM) $(KUBECTL)
 	@docker build -t registry.local.gardener.cloud:5001/local-skaffold/$(OPS_NAME):latest -f Dockerfile --target $(OPS_NAME) .
 	@docker push registry.local.gardener.cloud:5001/local-skaffold/$(OPS_NAME):latest
-	$(SKAFFOLD) run --cache-artifacts=true
+	$(SKAFFOLD) run --cache-artifacts=false
 
 extension-debug-up: $(SKAFFOLD) $(HELM) $(KUBECTL)
 	$(info   VAR is $(LD_FLAGS))

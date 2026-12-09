@@ -1,0 +1,79 @@
+{{- if not .Values.daemonSetOnly }}
+{{- if .Values.talon.enabled }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: talon
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: talon
+    helm.sh/chart: {{ include "falco.chart" . }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: talon
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: talon
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        networking.gardener.cloud/from-falcosidekick: allowed
+        networking.gardener.cloud/to-apiserver: allowed
+        networking.gardener.cloud/to-dns: allowed
+      annotations:
+        checksum/rules: {{ .Values.talon.rules | sha256sum }}
+    spec:
+      serviceAccountName: gardener-talon
+      {{- if .Values.priorityClassName }}
+      priorityClassName: "{{ .Values.priorityClassName }}"
+      {{- end }}
+      containers:
+        - name: talon
+          image: {{ .Values.talon.image }}
+          args:
+            - server
+            - -r=/etc/talon/rules.d/rules.yaml
+          ports:
+            - name: http
+              containerPort: 2803
+              protocol: TCP
+          volumeMounts:
+            - name: talon-rules
+              mountPath: /etc/talon/rules.d/
+              readOnly: true
+            - name: talon-config
+              mountPath: /etc/falco-talon/config.yaml
+              subPath: config.yaml
+              readOnly: true
+            - name: talon-certs
+              mountPath: /etc/talon/certs/
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 2803
+            initialDelaySeconds: 10
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 2803
+            initialDelaySeconds: 5
+            periodSeconds: 10
+      volumes:
+        - name: talon-rules
+          configMap:
+            name: talon-rules
+        - name: talon-config
+          configMap:
+            name: talon-rules
+        - name: talon-certs
+          secret:
+            secretName: talon-certs
+{{- end }}
+{{- end }}

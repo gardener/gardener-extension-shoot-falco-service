@@ -364,7 +364,9 @@ def delete_configmaps(garden_api_client, namespace):
     configmaps = [
         "custom-rules-configmap",
         "rules-map-1",
-        "rules-map-2"
+        "rules-map-2",
+        "falco-talon-custom-rules",
+        "talon-rules",
     ]
     for n in configmaps:
         v1 = client.CoreV1Api(garden_api_client)

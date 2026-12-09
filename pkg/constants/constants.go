@@ -71,6 +71,12 @@ const (
 	FalcoEventDestinationOpenSearch = "opensearch"
 	FalcoEventDestinationSplunk     = "splunk"
 
+	// Talon constants
+	TalonServiceName    = "talon"
+	TalonServicePort    = 2803
+	TalonServiceAccount = "gardener-talon"
+	TalonCertSecretName = GardenerExtensionServiceName + "-talon-certificates"
+
 	DefaultCALifetime   = time.Hour * 24 * 365 * 2
 	DefaultCARenewAfter = DefaultCALifetime - 60*24*time.Hour
 

@@ -41,6 +41,26 @@ type FalcoServiceConfig struct {
 	Rules *Rules
 
 	Destinations []Destination
+
+	// Talon configures Falco Talon, the automated response engine.
+	// +optional
+	Talon *TalonConfig
+}
+
+// TalonConfig holds the configuration for Falco Talon.
+type TalonConfig struct {
+	// Enabled activates the Talon deployment.
+	Enabled bool
+
+	// Rules references a shoot resource (ConfigMap) containing the Talon rules YAML.
+	// Required when Enabled is true. The ConfigMap must be listed under spec.resources.
+	Rules *TalonRulesRef
+}
+
+// TalonRulesRef references a named entry in shoot.spec.resources.
+type TalonRulesRef struct {
+	// ResourceName is the name of the entry in spec.resources of the shoot.
+	ResourceName string
 }
 
 type Destination struct {

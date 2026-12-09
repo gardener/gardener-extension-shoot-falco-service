@@ -1787,3 +1787,12 @@ rules_files_source: []
 
 # falco version
 falcoVersion: ""
+
+# talon configuration
+talon:
+  # -- Enable Falco Talon deployment
+  enabled: false
+  # -- Talon container image (overridden by Go code from FalcoProfile)
+  image: ""
+  # -- Talon rules YAML content (injected from user-supplied ConfigMap)
+  rules: ""
