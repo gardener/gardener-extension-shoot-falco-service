@@ -16,6 +16,7 @@ import (
 	extensionswebhook "github.com/gardener/gardener/extensions/pkg/webhook"
 	"github.com/gardener/gardener/pkg/apis/core"
 	gardencorev1beta1 "github.com/gardener/gardener/pkg/apis/core/v1beta1"
+	v1beta1constants "github.com/gardener/gardener/pkg/apis/core/v1beta1/constants"
 	operatorv1alpha1 "github.com/gardener/gardener/pkg/apis/operator/v1alpha1"
 	"github.com/spf13/pflag"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
@@ -182,6 +183,10 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 	}
 
 	if err := verifyFalcoConfigResources(falcoConf); err != nil {
+		allErrs = append(allErrs, err)
+	}
+
+	if err := verifyNodeSelector(falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -771,6 +776,17 @@ func validateRequestNotGreaterThanLimit(requestStr, limitStr string) error {
 		return fmt.Errorf("request %s is greater than limit %s", requestStr, limitStr)
 	}
 
+	return nil
+}
+
+// verifyNodeSelector rejects nodeSelector entries that use the reserved worker pool label.
+func verifyNodeSelector(falcoConf *service.FalcoServiceConfig) error {
+	if falcoConf.NodeSelector == nil {
+		return nil
+	}
+	if _, ok := (*falcoConf.NodeSelector)[v1beta1constants.LabelWorkerPool]; ok {
+		return fmt.Errorf("nodeSelector must not contain the reserved key %q; it is set automatically per worker pool", v1beta1constants.LabelWorkerPool)
+	}
 	return nil
 }
 
