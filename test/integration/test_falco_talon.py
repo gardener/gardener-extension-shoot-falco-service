@@ -89,9 +89,9 @@ const http = require('http');
 const { exec } = require('child_process');
 const server = http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/run-shell') {
-    exec('sh -c "echo triggered"', (err, stdout, stderr) => {
+    exec('sh -c "date && cat /etc/os-release && id && hostname"', (err, stdout, stderr) => {
       res.writeHead(200, {'Content-Type': 'text/plain'});
-      res.end('shell done\n');
+      res.end('err=' + (err ? err.message : 'none') + '\nstdout=' + stdout + '\nstderr=' + stderr + '\n');
     });
   } else {
     res.writeHead(200, {'Content-Type': 'text/plain'});
@@ -101,34 +101,55 @@ const server = http.createServer((req, res) => {
 server.listen(""" + str(_NODEJS_PORT) + r""", '0.0.0.0', () => {
   console.log('nodejs-webserver listening on port """ + str(_NODEJS_PORT) + r"""');
 });
+process.on('uncaughtException', (err) => { console.error('uncaughtException:', err); });
+process.on('unhandledRejection', (err) => { console.error('unhandledRejection:', err); });
 """
 
 _FALCO_CUSTOM_RULES_YAML = """\
-- rule: Shell Spawned by Node.js Process
+- rule: Any Shell Spawned
+  desc: Debug rule to catch any shell spawn and log parent process info
+  condition: spawned_process and proc.name = "sh" and container.id != "host"
+  output: any shell spawned | parent=%proc.pname aname2=%proc.aname[2] aname3=%proc.aname[3] cmd=%proc.cmdline container=%container.id image=%container.image.repository
+  priority: DEBUG
+  tags: [debug]
+
+- list: web_server_binaries
+  items: [nginx, httpd, httpd-foregroun, apache, apache2, lighttpd, php-fpm, php, php-cgi, php7, php8, gunicorn, uwsgi, node]
+
+- list: suspicious_web_children
+  items: [curl, wget, nc, ncat, netcat, socat, python, python3, perl, ruby, nmap, id, whoami, uname, base64]
+
+- macro: spawned_by_web_server
+  condition: >
+    (proc.pname in (web_server_binaries) or
+     proc.aname[2] in (web_server_binaries) or
+     proc.aname[3] in (web_server_binaries) or
+     proc.vpid = 2)
+
+- rule: Web Server Spawned Shell
   desc: >
-    A shell was spawned by a Node.js process. This may indicate a command
-    injection attack against a web server.
+    Detects a web server process (nginx, apache, php-fpm, etc.) spawning an interactive shell.
+    This is a strong indicator of webshell exploitation or remote code execution vulnerability
+    being actively exploited. Webshells are a common persistence mechanism used by attackers
+    after compromising web applications. Note that simple shell wrappers used in health checks
+    are excluded.
   condition: >
     spawned_process
+    and spawned_by_web_server
     and proc.name in (shell_binaries)
-    and (proc.pname startswith "node"
-         or proc.aname[2] startswith "node"
-         or proc.aname[3] startswith "node")
-  output: >
-    Shell spawned by Node.js (user=%user.name user_loginuid=%user.loginuid
-    shell=%proc.name parent=%proc.pname aname2=%proc.aname[2] aname3=%proc.aname[3]
-    cmdline=%proc.cmdline pid=%proc.pid container_id=%container.id
-    image=%container.image.repository)
-  priority: WARNING
-  tags: [host, container, process, shell, mitre_execution]
+    and not proc.cmdline startswith "sh -c /usr/bin"
+    and not proc.cmdline contains "healthcheck"
+  output: Web server spawned shell | shell=%proc.name web_server=%proc.pname gparent=%proc.aname[2] ggparent=%proc.aname[3] evt_type=%evt.type user=%user.name user_uid=%user.uid user_loginuid=%user.loginuid command=%proc.cmdline terminal=%proc.tty exe=%proc.exepath exe_flags=%evt.arg.flags
+  priority: CRITICAL
+  tags: [maturity_sandbox, host, container, process, mitre_persistence, mitre_execution, T1505.003]
 """
 
 # Talon rules: when the above Falco rule fires, kill the offending pod.
 _TALON_RULES_YAML = """\
-- rule: Kill Pod on Shell Spawned by Node.js
+- rule: Kill Pod on Web Server Spawned Shell
   match:
     rules:
-      - Shell Spawned by Node.js Process
+      - Web Server Spawned Shell
   actions:
     - action: Terminate the pod
       actionner: kubernetes:terminate
@@ -362,12 +383,21 @@ def _deploy_nodejs_webserver(shoot_api_client):
             "template": {
                 "metadata": {"labels": {"app": _NODEJS_DEPLOY_NAME}},
                 "spec": {
+                    "initContainers": [{
+                        "name":    "install-tini",
+                        "image":   "node:20-alpine",
+                        "command": ["sh", "-c", "apk add --no-cache tini && cp /sbin/tini /tini/tini"],
+                        "volumeMounts": [{"name": "tini", "mountPath": "/tini"}],
+                    }],
                     "containers": [{
                         "name":    "nodejs",
                         "image":   "node:20-alpine",
-                        "command": ["node", "/app/server.js"],
+                        "command": ["/tini/tini", "--", "node", "/app/server.js"],
                         "ports": [{"containerPort": _NODEJS_PORT, "name": "http"}],
-                        "volumeMounts": [{"name": "script", "mountPath": "/app"}],
+                        "volumeMounts": [
+                            {"name": "script", "mountPath": "/app"},
+                            {"name": "tini",   "mountPath": "/tini"},
+                        ],
                         "readinessProbe": {
                             "httpGet": {"path": "/", "port": _NODEJS_PORT},
                             "initialDelaySeconds": 5,
@@ -378,10 +408,16 @@ def _deploy_nodejs_webserver(shoot_api_client):
                             "limits":   {"memory": "128Mi"},
                         },
                     }],
-                    "volumes": [{
-                        "name": "script",
-                        "configMap": {"name": "nodejs-server-script"},
-                    }],
+                    "volumes": [
+                        {
+                            "name": "script",
+                            "configMap": {"name": "nodejs-server-script"},
+                        },
+                        {
+                            "name": "tini",
+                            "emptyDir": {},
+                        },
+                    ],
                 },
             },
         },
