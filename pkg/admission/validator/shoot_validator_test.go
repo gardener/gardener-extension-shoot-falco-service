@@ -1496,4 +1496,23 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 			Expect(err).To(BeNil())
 		})
 	})
+
+	It("verify node selector does not contain reserved worker pool label", func() {
+		workerPoolKey := "worker.gardener.cloud/pool"
+
+		conf := &service.FalcoServiceConfig{}
+		Expect(verifyNodeSelector(conf)).To(BeNil())
+
+		ns := map[string]string{"custom-label": "value"}
+		conf.NodeSelector = &ns
+		Expect(verifyNodeSelector(conf)).To(BeNil())
+
+		nsWithReserved := map[string]string{workerPoolKey: "my-pool"}
+		conf.NodeSelector = &nsWithReserved
+		Expect(verifyNodeSelector(conf)).To(MatchError(ContainSubstring(workerPoolKey)))
+
+		nsWithBoth := map[string]string{"custom-label": "value", workerPoolKey: "my-pool"}
+		conf.NodeSelector = &nsWithBoth
+		Expect(verifyNodeSelector(conf)).To(MatchError(ContainSubstring(workerPoolKey)))
+	})
 })
