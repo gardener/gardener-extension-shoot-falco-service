@@ -68,5 +68,26 @@
         '/^github\\.com/gardener/',
       ],
     },
+    {
+      description: 'Group github.com/gardener/gardener module updates together',
+      groupName: 'github.com/gardener/gardener',
+      matchDatasources: [
+        'go',
+      ],
+      matchPackageNames: [
+        '/^github\\.com\\/gardener\\/gardener(\\/pkg\\/apis|\\/hack\\/tools)?$/',
+      ],
+    },
+    {
+      description: 'Group ginkgo and gomega updates together',
+      groupName: 'github.com/onsi (ginkgo + gomega)',
+      matchDatasources: [
+        'go',
+      ],
+      matchPackageNames: [
+        'github.com/onsi/ginkgo/v2',
+        'github.com/onsi/gomega',
+      ],
+    },
   ],
 }
