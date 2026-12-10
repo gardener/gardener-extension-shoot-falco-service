@@ -1222,7 +1222,7 @@ var _ = Describe("Test validator", Label("falcovalues"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		validator := NewShootValidator(mgr)
+		validator := NewShootValidator(mgr, nil)
 
 		providerConfig := genericShootWithSecret.Spec.Extensions[0].ProviderConfig
 		providerConfig.Raw = []byte(falcoExtensionCentral)
