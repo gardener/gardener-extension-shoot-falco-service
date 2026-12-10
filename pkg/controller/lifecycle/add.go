@@ -17,6 +17,7 @@ import (
 
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/constants"
 	controllerconfig "github.com/gardener/gardener-extension-shoot-falco-service/pkg/controller/config"
+	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/profile"
 )
 
 const (
@@ -53,11 +54,11 @@ type AddOptions struct {
 }
 
 // AddToManager adds a Falco extension lifecycle controller to the given controller manager.
-func AddToManager(ctx context.Context, mgr manager.Manager) error {
+func AddToManager(ctx context.Context, mgr manager.Manager, falcoProfileManager *profile.FalcoProfileManager) error {
 	classes := slices.DeleteFunc(slices.Clone(DefaultAddOptions.ExtensionClasses), func(c extensionsv1alpha1.ExtensionClass) bool {
 		return !supportedExtensionClasses.Has(c)
 	})
-	act, err := NewActuator(mgr, DefaultAddOptions.ServiceConfig.Configuration)
+	act, err := NewActuator(mgr, DefaultAddOptions.ServiceConfig.Configuration, falcoProfileManager)
 	if err != nil {
 		return err
 	}

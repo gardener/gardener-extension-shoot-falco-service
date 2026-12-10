@@ -51,7 +51,7 @@ import (
 )
 
 // NewActuator returns an actuator responsible for Extension resources.
-func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Actuator, error) {
+func NewActuator(mgr manager.Manager, config config.Configuration, falcoProfileManager *profile.FalcoProfileManager) (extension.Actuator, error) {
 	setConfigDefaults(config)
 
 	var clusterIdentityTokenIssuer *secrets.TokenIssuer
@@ -65,7 +65,7 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		}
 	}
 
-	configBuilder := values.NewConfigBuilder(mgr.GetClient(), clusterIdentityTokenIssuer, &config, profile.FalcoProfileManagerInstance)
+	configBuilder := values.NewConfigBuilder(mgr.GetClient(), clusterIdentityTokenIssuer, &config, falcoProfileManager)
 
 	gardenRESTConfig, err := kubernetes.RESTConfigFromKubeconfigFile(os.Getenv("GARDEN_KUBECONFIG"), kubernetes.AuthTokenFile)
 	if err != nil {
@@ -101,7 +101,7 @@ func NewActuator(mgr manager.Manager, config config.Configuration) (extension.Ac
 		decoder:                serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
 		serviceConfig:          config,
 		configBuilder:          configBuilder,
-		falcoProfileManger:     profile.FalcoProfileManagerInstance,
+		falcoProfileManger:     falcoProfileManager,
 		gardenClient:           dynamicGardenCluster,
 		runtimeClient:          dynamicRuntimeCluster,
 		localClusterK8sVersion: localClusterK8sVersion,
@@ -237,7 +237,7 @@ func (a *actuator) Reconcile(ctx context.Context, log logr.Logger, ex *extension
 	// (it covers config correctness, not the admission-only restricted-usage policy checks).
 	switch extClass {
 	case extensionsv1alpha1.ExtensionClassShoot:
-		if err := validator.ValidateForShoot(ctx, falcoServiceConfig, reconcileCtx.ResourceSection, a.serviceConfig.Falco.GlobalDefaultDestinations); err != nil {
+		if err := validator.ValidateForShoot(ctx, a.falcoProfileManger, falcoServiceConfig, reconcileCtx.ResourceSection, a.serviceConfig.Falco.GlobalDefaultDestinations); err != nil {
 			return fmt.Errorf("invalid FalcoServiceConfig for shoot: %w", err)
 		}
 	case extensionsv1alpha1.ExtensionClassGarden:
@@ -245,7 +245,7 @@ func (a *actuator) Reconcile(ctx context.Context, log logr.Logger, ex *extension
 			return fmt.Errorf("invalid FalcoServiceConfig for garden: %w", err)
 		}
 	case extensionsv1alpha1.ExtensionClassSeed:
-		if err := validator.ValidateForSeed(ctx, falcoServiceConfig, currentSeed, a.serviceConfig.Falco.GlobalDefaultDestinations); err != nil {
+		if err := validator.ValidateForSeed(ctx, a.falcoProfileManger, falcoServiceConfig, currentSeed, a.serviceConfig.Falco.GlobalDefaultDestinations); err != nil {
 			return fmt.Errorf("invalid FalcoServiceConfig for seed: %w", err)
 		}
 	}
