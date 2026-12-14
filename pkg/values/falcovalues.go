@@ -444,6 +444,19 @@ func (c *ConfigBuilder) BuildFalcoValues(ctx context.Context, log logr.Logger, r
 			"json_output":                  true,
 			"json_include_output_property": true,
 			"log_level":                    "debug",
+			// Trace pipe/pipe2 in addition to the repair base set. Go's os/exec
+			// recreates stdout/stderr pipe FDs via pipe2 and wires them with
+			// dup3(oldfd, 0/1/2, 0). Without pipe2 traced, libs can leave a stale
+			// socket entry in the FD table when a closed socket's FD number is
+			// reused by pipe2, causing dup3 to resolve to the old socket and
+			// producing false "Redirect STDOUT/STDIN to Network Connection"
+			// alerts on Go system workloads (e.g. node-problem-detector).
+			// repair must stay true: setting base_syscalls here replaces the
+			// chart default block wholesale.
+			"base_syscalls": map[string]any{
+				"custom_set": []string{"pipe", "pipe2"},
+				"repair":     true,
+			},
 			"stdout_output": map[string]bool{
 				"enabled": falcoStdoutLog,
 			},
