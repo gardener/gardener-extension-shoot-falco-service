@@ -25,9 +25,10 @@ import (
 
 // Reconciler reconciles Shoots and maintains them by updating versions or triggering operations.
 type Reconciler struct {
-	Client  client.Client
-	Clock   clock.Clock
-	mutator *mutator.Shoot
+	Client         client.Client
+	Clock          clock.Clock
+	mutator        *mutator.Shoot
+	profileManager *profile.FalcoProfileManager
 }
 
 // Reconcile reconciles Shoots and maintains them by updating versions or triggering operations.
@@ -101,7 +102,7 @@ func (r *Reconciler) reconcile(ctx context.Context, shoot *gardencorev1beta1.Sho
 	if currentVersion == nil {
 		return fmt.Errorf("falcoVersion is nil in Falco configuration for shoot %s", shoot.Name)
 	}
-	availableVersions := profile.FalcoProfileManagerInstance.GetFalcoVersions()
+	availableVersions := r.profileManager.GetFalcoVersions()
 
 	forceUpdate := isVersionExpired(*currentVersion, *availableVersions)
 	autoUpdate := falcoConf.AutoUpdate != nil && *falcoConf.AutoUpdate

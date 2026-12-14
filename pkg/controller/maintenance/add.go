@@ -20,6 +20,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/admission/mutator"
+	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/profile"
 )
 
 // ControllerName is the name of this controller.
@@ -27,10 +28,13 @@ const CONTROLLERNAME = "shoot-maintenance-falco"
 
 var logger = log.Log.WithName(CONTROLLERNAME)
 
-func AddToManager(ctx context.Context, mgr manager.Manager) error { // , cfg config.ControllerManagerConfiguration) error {
+func AddToManager(ctx context.Context, mgr manager.Manager, profileManager *profile.FalcoProfileManager) error { // , cfg config.ControllerManagerConfiguration) error {
 	// if err := (&maintenance.Reconciler{Config: cfg.Controllers.ShootMaintenance,}).AddToManager(mgr); err != nil {
 
-	r := &Reconciler{mutator: mutator.NewShoot(mgr, nil)}
+	r := &Reconciler{
+		mutator:        mutator.NewShoot(mgr, profileManager, nil),
+		profileManager: profileManager,
+	}
 	if err := r.AddToManager(mgr); err != nil {
 		return fmt.Errorf("failed adding maintenance reconciler: %w", err)
 	}

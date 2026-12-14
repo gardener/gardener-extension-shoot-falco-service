@@ -5,19 +5,12 @@
 package profile
 
 import (
-	"context"
 	"fmt"
 	"sync"
 	"time"
 
 	"github.com/gardener/gardener/pkg/logger"
 	"github.com/go-logr/logr"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/watch"
-	"k8s.io/client-go/dynamic"
 	"sigs.k8s.io/yaml"
 
 	"github.com/gardener/gardener-extension-shoot-falco-service/pkg/apis/profile/v1alpha1"
@@ -43,7 +36,6 @@ type FalcoVersion struct {
 }
 
 type FalcoProfileManager struct {
-	client                *dynamic.DynamicClient
 	falcoProfiles         map[string]*v1alpha1.FalcoProfile
 	falcoImages           map[string]Image
 	falcosidekickImages   map[string]Image
@@ -55,12 +47,12 @@ type FalcoProfileManager struct {
 	logger                logr.Logger
 }
 
-var FalcoProfileManagerInstance *FalcoProfileManager
-
-func NewFalcoProfileManager(client *dynamic.DynamicClient) *FalcoProfileManager {
+// NewFalcoProfileManager creates an empty FalcoProfileManager. Its version/image maps are
+// populated by the FalcoProfile controller (see controller.go) via Rebuild, which is driven by a
+// manager-managed watch. Callers hold the returned instance and inject it where needed (no global).
+func NewFalcoProfileManager() *FalcoProfileManager {
 	lg, _ := logger.NewZapLogger(logger.InfoLevel, logger.FormatJSON)
-	FalcoProfileManagerInstance = &FalcoProfileManager{
-		client:                client,
+	return &FalcoProfileManager{
 		falcoProfiles:         make(map[string]*v1alpha1.FalcoProfile),
 		falcoImages:           make(map[string]Image),
 		falcosidekickImages:   make(map[string]Image),
@@ -71,12 +63,10 @@ func NewFalcoProfileManager(client *dynamic.DynamicClient) *FalcoProfileManager 
 		mutex:                 sync.Mutex{},
 		logger:                lg,
 	}
-	go FalcoProfileManagerInstance.StartWatch()
-	return FalcoProfileManagerInstance
 }
 
 func GetDummyFalcoProfileManager(falcoVersions *map[string]FalcoVersion, falcoImages *map[string]Image, falcosidekickVersions *map[string]Version, falcosidekickImages *map[string]Image, falcoCtlVersions *map[string]Version, falcoCtlImages *map[string]Image) *FalcoProfileManager {
-	FalcoProfileManagerInstance = &FalcoProfileManager{
+	return &FalcoProfileManager{
 		mutex:                 sync.Mutex{},
 		falcoVersions:         *falcoVersions,
 		falcoImages:           *falcoImages,
@@ -85,7 +75,6 @@ func GetDummyFalcoProfileManager(falcoVersions *map[string]FalcoVersion, falcoIm
 		falcoctlVersions:      *falcoCtlVersions,
 		falcoctlImages:        *falcoCtlImages,
 	}
-	return FalcoProfileManagerInstance
 }
 
 // NewFalcoProfileManagerFromFalcoProfile builds a FalcoProfileManager from the
@@ -142,72 +131,40 @@ func NewFalcoProfileManagerFromFalcoProfile(profileYAML []byte) (*FalcoProfileMa
 	), nil
 }
 
-func (p *FalcoProfileManager) StartWatch() {
-	// TODO fail if watch fails
-	for {
-		err := p.watch()
-		if err != nil {
-			p.logger.Error(err, "cannot initialize FalcoProfile watcher, retrying ...")
-		}
-		time.Sleep(time.Second)
-	}
-}
-
-func (p *FalcoProfileManager) watch() error {
-	p.logger.Info("Starting watches for FalcoProfile custom resources")
-	resource := p.client.Resource(schema.GroupVersionResource{
-		Group:    v1alpha1.GroupName,
-		Version:  v1alpha1.GroupVersion,
-		Resource: "falcoprofiles",
-	})
-
-	list, err := resource.List(context.Background(), metav1.ListOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to list FalcoProfiles: %w", err)
-	}
-
+// Rebuild replaces the known FalcoProfiles with the given set and rebuilds the version/image
+// maps. It is called by the FalcoProfile controller whenever a FalcoProfile is added, changed, or
+// removed (the controller lists from its manager-managed, token-refreshing cache). This replaces
+// the previous self-managed dynamic-client watch, which failed with "Unauthorized" on non-leader
+// replicas because its garden token was not refreshed.
+func (p *FalcoProfileManager) Rebuild(profiles []*v1alpha1.FalcoProfile) {
 	p.mutex.Lock()
+	defer p.mutex.Unlock()
 	clear(p.falcoProfiles)
-	for i := range list.Items {
-		fp, err := decodeEvent(&list.Items[i])
-		if err != nil {
-			p.logger.Error(err, "error decoding FalcoProfile during initial list")
-			continue
-		}
+	for _, fp := range profiles {
 		p.falcoProfiles[fp.Name] = fp
 	}
 	p.rebuild()
-	p.mutex.Unlock()
+}
 
-	watcher, err := resource.Watch(context.Background(), metav1.ListOptions{
-		ResourceVersion: list.GetResourceVersion(),
-	})
-	if err != nil {
-		return fmt.Errorf("failed to start FalcoProfile watch: %w", err)
+// updateEvent upserts a single FalcoProfile and rebuilds the version/image maps.
+// Used in tests; production code calls Rebuild with the full list from the cache.
+func (p *FalcoProfileManager) updateEvent(fp *v1alpha1.FalcoProfile) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	if p.falcoProfiles == nil {
+		p.falcoProfiles = make(map[string]*v1alpha1.FalcoProfile)
 	}
-	for event := range watcher.ResultChan() {
-		p.logger.V(6).Info("received FalcoProfile event", "event", event)
-		switch event.Type {
-		case watch.Added, watch.Modified:
-			fe, err := decodeEvent(event.Object)
-			if err != nil {
-				p.logger.Error(err, "error decoding FalcoProfile event")
-			} else {
-				p.updateEvent(fe)
-			}
-		case watch.Deleted:
-			fe, err := decodeEvent(event.Object)
-			if err != nil {
-				p.logger.Error(err, "error decoding FalcoProfile event")
-			} else {
-				p.deleteEvent(fe.Name)
-			}
-		case watch.Error:
-			p.logger.Error(fmt.Errorf("watch error event: %v", event.Object), "FalcoProfile watch returned error, restarting")
-			return nil
-		}
-	}
-	return nil
+	p.falcoProfiles[fp.Name] = fp
+	p.rebuild()
+}
+
+// deleteEvent removes a single FalcoProfile by name and rebuilds the version/image maps.
+// Used in tests; production code calls Rebuild with the full list from the cache.
+func (p *FalcoProfileManager) deleteEvent(name string) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	delete(p.falcoProfiles, name)
+	p.rebuild()
 }
 
 func classificationRank(c string) int {
@@ -288,20 +245,6 @@ func (p *FalcoProfileManager) rebuild() {
 	}
 }
 
-func (p *FalcoProfileManager) updateEvent(profile *v1alpha1.FalcoProfile) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	p.falcoProfiles[profile.Name] = profile
-	p.rebuild()
-}
-
-func (p *FalcoProfileManager) deleteEvent(name string) {
-	p.mutex.Lock()
-	defer p.mutex.Unlock()
-	delete(p.falcoProfiles, name)
-	p.rebuild()
-}
-
 func (p *FalcoProfileManager) GetFalcoVersions() *map[string]FalcoVersion {
 	p.mutex.Lock()
 	defer p.mutex.Unlock()
@@ -373,19 +316,6 @@ func (p *FalcoProfileManager) GetFalcoctlImage(version string) *Image {
 		Version:    i.Version,
 	}
 
-}
-
-func decodeEvent(obj runtime.Object) (*v1alpha1.FalcoProfile, error) {
-	var fe v1alpha1.FalcoProfile
-	un, ok := obj.(*unstructured.Unstructured)
-	if !ok {
-		return nil, fmt.Errorf("event object of wrong type")
-	}
-	err := runtime.DefaultUnstructuredConverter.FromUnstructured(un.Object, &fe)
-	if err != nil {
-		return nil, fmt.Errorf("cannot convert from unstructured: %w", err)
-	}
-	return &fe, nil
 }
 
 func getExpirationDate(version v1alpha1.Version) *time.Time {

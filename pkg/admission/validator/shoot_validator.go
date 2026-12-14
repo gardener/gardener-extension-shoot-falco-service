@@ -66,11 +66,11 @@ func (c *FalcoWebhookOptions) Apply(config *FalcoWebhookOptions) {
 }
 
 // NewShootValidator returns a new instance of a shoot validator.
-func NewShootValidator(mgr manager.Manager) extensionswebhook.Validator {
-	return NewShootValidatorWithOption(mgr, &DefaultFalcoWebhookOptions, nil)
+func NewShootValidator(mgr manager.Manager, profileManager *profile.FalcoProfileManager) extensionswebhook.Validator {
+	return NewShootValidatorWithOption(mgr, profileManager, &DefaultFalcoWebhookOptions, nil)
 }
 
-func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptions, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Validator {
+func NewShootValidatorWithOption(mgr manager.Manager, profileManager *profile.FalcoProfileManager, options *FalcoWebhookOptions, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Validator {
 
 	restrictedUsage := options.RestrictedUsage
 	// environment overwrites command line option
@@ -83,6 +83,7 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 	return &shoot{
 		client:            mgr.GetClient(),
 		decoder:           serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
+		profileManager:    profileManager,
 		restrictedUsage:   restrictedUsage,
 		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaults),
 	}
@@ -92,6 +93,7 @@ func NewShootValidatorWithOption(mgr manager.Manager, options *FalcoWebhookOptio
 type shoot struct {
 	client            client.Reader
 	decoder           runtime.Decoder
+	profileManager    *profile.FalcoProfileManager
 	restrictedUsage   bool
 	globalDefaultKeys map[string]string
 }
@@ -148,7 +150,7 @@ func (s *shoot) validateShoot(ctx context.Context, shoot *core.Shoot, oldShoot *
 
 	allErrs := []error{}
 
-	if err := verifyFalcoVersion(falcoConf, oldFalcoConf); err != nil {
+	if err := verifyFalcoVersion(s.profileManager, falcoConf, oldFalcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -186,7 +188,7 @@ func (s *shoot) validateSeed(_ context.Context, seed *core.Seed) error {
 
 	allErrs := []error{}
 
-	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+	if err := verifyFalcoVersion(s.profileManager, falcoConf, falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -216,7 +218,7 @@ func (s *shoot) validateGarden(_ context.Context, garden *operatorv1alpha1.Garde
 
 	allErrs := []error{}
 
-	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+	if err := verifyFalcoVersion(s.profileManager, falcoConf, falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 
@@ -510,12 +512,12 @@ func verifySplunkDestination(splunkDest service.Destination, resources []core.Na
 	return nil
 }
 
-func verifyFalcoVersion(falcoConf *service.FalcoServiceConfig, oldFalcoConf *service.FalcoServiceConfig) error {
+func verifyFalcoVersion(profileManager *profile.FalcoProfileManager, falcoConf *service.FalcoServiceConfig, oldFalcoConf *service.FalcoServiceConfig) error {
 	if oldFalcoConf != nil && oldFalcoConf.FalcoVersion != nil && falcoConf.FalcoVersion != nil && *oldFalcoConf.FalcoVersion == *falcoConf.FalcoVersion { // no version change
 		return nil
 	}
 
-	versions := profile.FalcoProfileManagerInstance.GetFalcoVersions()
+	versions := profileManager.GetFalcoVersions()
 	if err := verifyFalcoVersionInVersions(falcoConf, versions); err != nil {
 		return err
 	}
@@ -896,13 +898,13 @@ func ValidateForGarden(ctx context.Context, falcoConf *service.FalcoServiceConfi
 
 // ValidateForSeed validates a FalcoServiceConfig in the context of a Seed object.
 // Called from the lifecycle actuator because the admission webhook may not run for seed-class extensions.
-func ValidateForSeed(ctx context.Context, falcoConf *service.FalcoServiceConfig, seed *gardencorev1beta1.Seed, globalDefaultDestinations []config.GlobalDefaultDestination) error {
+func ValidateForSeed(ctx context.Context, profileManager *profile.FalcoProfileManager, falcoConf *service.FalcoServiceConfig, seed *gardencorev1beta1.Seed, globalDefaultDestinations []config.GlobalDefaultDestination) error {
 	s := &shoot{
 		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
 	}
 	resources := toNamedResourceRefs(seed.Spec.Resources)
 	allErrs := []error{}
-	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+	if err := verifyFalcoVersion(profileManager, falcoConf, falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 	if err := verifyRules(falcoConf, resources); err != nil {
@@ -978,13 +980,13 @@ func falcoResourceValues(r *service.FalcoResources) map[string]string {
 // admission webhook is deployed. It covers the config-correctness checks (version, rules,
 // destinations, resources) but NOT the admission-only policy checks (restricted usage),
 // which depend on admission options the controller does not have.
-func ValidateForShoot(ctx context.Context, falcoConf *service.FalcoServiceConfig, resources []gardencorev1beta1.NamedResourceReference, globalDefaultDestinations []config.GlobalDefaultDestination) error {
+func ValidateForShoot(ctx context.Context, profileManager *profile.FalcoProfileManager, falcoConf *service.FalcoServiceConfig, resources []gardencorev1beta1.NamedResourceReference, globalDefaultDestinations []config.GlobalDefaultDestination) error {
 	s := &shoot{
 		globalDefaultKeys: confighelper.GlobalDefaultKeyMap(globalDefaultDestinations),
 	}
 	namedRefs := toNamedResourceRefs(resources)
 	allErrs := []error{}
-	if err := verifyFalcoVersion(falcoConf, falcoConf); err != nil {
+	if err := verifyFalcoVersion(profileManager, falcoConf, falcoConf); err != nil {
 		allErrs = append(allErrs, err)
 	}
 	if err := verifyRules(falcoConf, namedRefs); err != nil {

@@ -30,6 +30,12 @@ KUBECONFIG=~/go/src/github.com/gardener/gardener/dev-setup/gardenlet/components/
 
 Wait for `make extension-up` to complete (it builds the binary, pushes to the local registry, and deploys via skaffold). This takes ~1-2 minutes. If it fails, report the error and stop.
 
+**Prerequisite — skaffold insecure registry (one-time per machine):** `make extension-up` pushes to `registry.local.gardener.cloud:5001` which is HTTP-only. `ko` (embedded in skaffold) defaults to HTTPS and ignores Docker's insecure-registry config. If the push fails with `http: server gave HTTP response to HTTPS client`, run once:
+```bash
+hack/tools/bin/linux-amd64/skaffold config set --global insecure-registries registry.local.gardener.cloud:5001
+```
+Then retry `make extension-up`.
+
 1. Set up venv and install deps (once):
 
 ```bash

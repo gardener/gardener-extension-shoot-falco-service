@@ -32,15 +32,16 @@ import (
 )
 
 // NewShootMutator returns a new instance of a shoot mutator.
-func NewShootMutator(mgr manager.Manager, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Mutator {
-	return NewShoot(mgr, globalDefaults)
+func NewShootMutator(mgr manager.Manager, profileManager *profile.FalcoProfileManager, globalDefaults []config.GlobalDefaultDestination) extensionswebhook.Mutator {
+	return NewShoot(mgr, profileManager, globalDefaults)
 }
 
-func NewShoot(mgr manager.Manager, globalDefaults []config.GlobalDefaultDestination) *Shoot {
+func NewShoot(mgr manager.Manager, profileManager *profile.FalcoProfileManager, globalDefaults []config.GlobalDefaultDestination) *Shoot {
 	return &Shoot{
 		decoder:        serializer.NewCodecFactory(mgr.GetScheme(), serializer.EnableStrict).UniversalDecoder(),
 		scheme:         mgr.GetScheme(),
 		reader:         mgr.GetClient(),
+		profileManager: profileManager,
 		globalDefaults: globalDefaults,
 	}
 }
@@ -53,6 +54,7 @@ type Shoot struct {
 	once           sync.Once
 	encoder        runtime.Encoder
 	encoderErr     error
+	profileManager *profile.FalcoProfileManager
 	globalDefaults []config.GlobalDefaultDestination
 }
 
@@ -84,12 +86,12 @@ func setAutoUpdate(falcoConf *service.FalcoServiceConfig) {
 	}
 }
 
-func setFalcoVersion(falcoConf *service.FalcoServiceConfig) error {
+func setFalcoVersion(profileManager *profile.FalcoProfileManager, falcoConf *service.FalcoServiceConfig) error {
 	if falcoConf.FalcoVersion != nil {
 		return nil
 	}
 
-	versions := profile.FalcoProfileManagerInstance.GetFalcoVersions()
+	versions := profileManager.GetFalcoVersions()
 	version, err := chooseHighestVersion(*versions, "supported")
 	if err != nil {
 		return err
@@ -282,7 +284,7 @@ func (s *Shoot) mutate(ctx context.Context, falcoConf *service.FalcoServiceConfi
 		falcoConf = &service.FalcoServiceConfig{}
 	}
 
-	if err := setFalcoVersion(falcoConf); err != nil {
+	if err := setFalcoVersion(s.profileManager, falcoConf); err != nil {
 		return nil, err
 	}
 
@@ -308,7 +310,7 @@ func (s *Shoot) mutateSeedConfig(ctx context.Context, falcoConf *service.FalcoSe
 		falcoConf = &service.FalcoServiceConfig{}
 	}
 
-	if err := setFalcoVersion(falcoConf); err != nil {
+	if err := setFalcoVersion(s.profileManager, falcoConf); err != nil {
 		return nil, err
 	}
 

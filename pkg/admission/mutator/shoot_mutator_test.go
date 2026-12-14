@@ -440,7 +440,7 @@ func TestSetFalcoVersion(t *testing.T) {
 	}
 
 	falcoConf := &service.FalcoServiceConfig{}
-	profile.GetDummyFalcoProfileManager(
+	pm1 := profile.GetDummyFalcoProfileManager(
 		versions,
 		&map[string]profile.Image{},
 		&map[string]profile.Version{},
@@ -449,7 +449,7 @@ func TestSetFalcoVersion(t *testing.T) {
 		&map[string]profile.Image{},
 	)
 
-	err := setFalcoVersion(falcoConf)
+	err := setFalcoVersion(pm1, falcoConf)
 	if err != nil {
 		t.Error("Could not find supported FalcoVersion")
 	}
@@ -460,13 +460,13 @@ func TestSetFalcoVersion(t *testing.T) {
 
 	dummyVersion := "0.0.0"
 	falcoConf.FalcoVersion = &dummyVersion
-	if err = setFalcoVersion(falcoConf); err != nil {
+	if err = setFalcoVersion(pm1, falcoConf); err != nil {
 		t.Error("FalcoVersion was set but possibly overwritten")
 	}
 
 	// Test no falco version
 	falcoConf.FalcoVersion = nil
-	profile.GetDummyFalcoProfileManager(
+	pm2 := profile.GetDummyFalcoProfileManager(
 		&map[string]profile.FalcoVersion{},
 		&map[string]profile.Image{},
 		&map[string]profile.Version{},
@@ -474,7 +474,7 @@ func TestSetFalcoVersion(t *testing.T) {
 		&map[string]profile.Version{},
 		&map[string]profile.Image{},
 	)
-	if err = setFalcoVersion(falcoConf); err == nil {
+	if err = setFalcoVersion(pm2, falcoConf); err == nil {
 		t.Error("Set version even though none was provided")
 	}
 }
@@ -714,9 +714,7 @@ var _ = Describe("Test mutator", Label("mutator"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		mutator := NewShootMutator(mgr, nil)
-
-		setProfileManager(profileManager1)
+		mutator := NewShootMutator(mgr, profileManager1, nil)
 
 		f := func(extensionSpec string) error {
 			providerConfig := genericShoot.Spec.Extensions[0].ProviderConfig
@@ -790,9 +788,7 @@ var _ = Describe("Seed mutator", Label("mutator"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		mutator := NewShootMutator(mgr, nil)
-
-		setProfileManager(profileManager1)
+		mutator := NewShootMutator(mgr, profileManager1, nil)
 
 		// Seed without any falco extension — simulates gardenlet startup seed registration.
 		seedNoFalco := &gardencorev1beta1.Seed{
@@ -820,9 +816,7 @@ var _ = Describe("Seed mutator", Label("mutator"), func() {
 		Expect(err).To(BeNil(), "Manager could not be created")
 		err = serviceinstall.AddToScheme(mgr.GetScheme())
 		Expect(err).To(BeNil(), "Scheme could not be added")
-		mutator := NewShootMutator(mgr, nil)
-
-		setProfileManager(profileManager1)
+		mutator := NewShootMutator(mgr, profileManager1, nil)
 
 		seedEmptyExtensions := &gardencorev1beta1.Seed{
 			Spec: gardencorev1beta1.SeedSpec{},
