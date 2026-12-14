@@ -33,7 +33,7 @@ spec:
         prometheus.io/name: {{ .Release.Name }}
         prometheus.io/scrape: "true"
         # default metrics endpoint in controller-runtime
-        prometheus.io/port: "8080"
+        prometheus.io/port: "{{ tpl .Values.metrics.port . }}"
         {{- end }}
       labels:
         app.kubernetes.io/name: gardener-extension-{{ .Values.serviceName }}
@@ -73,6 +73,8 @@ spec:
         args:
         - --config-file=/etc/extension-config/config.yaml
         - --leader-election-id={{ include "leaderelectionid" . }}
+        - --metrics-bind-address=:{{ tpl .Values.metrics.port . }}
+        - --health-bind-address=:{{ tpl .Values.healthPort . }}
         # --extension-classes selects which Extension classes this controller reconciles.
         # Valid values are any comma-separated subset of: shoot, seed, garden.
         # Precedence:
@@ -120,6 +122,18 @@ spec:
         {{- end }}
         securityContext:
           allowPrivilegeEscalation: false
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: {{ tpl .Values.healthPort . }}
+            scheme: HTTP
+          initialDelaySeconds: 10
+        readinessProbe:
+          httpGet:
+            path: /readyz
+            port: {{ tpl .Values.healthPort . }}
+            scheme: HTTP
+          initialDelaySeconds: 5
         volumeMounts:
         - name: extension-shoot-falco-service-config
           mountPath: /etc/extension-config
