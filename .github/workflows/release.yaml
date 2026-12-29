@@ -32,3 +32,5 @@ jobs:
       release-commit-target: branch
       next-version: ${{ inputs.next-version }}
       next-version-callback-action-path: .github/actions/prepare-release
+      create-release-branch: true
+      cleanup-release-branches: true
